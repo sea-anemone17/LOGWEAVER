@@ -675,11 +675,29 @@
     }
     doc.querySelectorAll('p').forEach(el => {
       const n = el.querySelector('.name'), t = el.querySelector('.text');
-      if (!n || !t) return;
+      if (n && t) {
+        result.push({
+          id:result.length, channel:fallbackChannel || '메인', speaker:n.textContent.trim(),
+          text:textOf(t), color:project.accent, icon:-1, time:'', timestamp:'',
+          system:false, hidden:false
+        });
+        return;
+      }
+
+      // COCOfolia plain HTML export: <p style="color:#...">
+      // <span>[channel]</span><span>speaker</span> : <span>message</span></p>.
+      const spans = [...el.children];
+      if (spans.length !== 3 || !spans.every(child => child.tagName === 'SPAN')) return;
+      const channelMatch = spans[0].textContent.trim().match(/^\[([^\]]+)\]$/);
+      if (!channelMatch) return;
+      const channel = channelMatch[1].trim() || fallbackChannel || '메인';
+      const speaker = spans[1].textContent.trim();
+      const colorStyle = el.getAttribute('style') || '';
+      const color = (colorStyle.match(/(?:^|;)\s*color\s*:\s*(#[0-9a-f]{6})(?=\s*(?:;|$|!important))/i) || [])[1];
       result.push({
-        id:result.length, channel:fallbackChannel || '메인', speaker:n.textContent.trim(),
-        text:textOf(t), color:project.accent, icon:-1, time:'', timestamp:'',
-        system:false, hidden:false
+        id:result.length, channel, speaker, text:textOf(spans[2]),
+        color:safeColor(color, project.accent), icon:-1, time:'', timestamp:'',
+        system:!speaker || speaker === 'system', hidden:false
       });
     });
     return result;
