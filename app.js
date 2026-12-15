@@ -289,7 +289,7 @@
   }
 
   function coverHtml(editable) {
-    const img = validImage(project.coverImage) ?
+    const img = project.coverImage ?
       '<img class="cover-image" src="' + esc(editable ? previewCoverUrl() : project.coverImage) + '" alt="표지 배경">' : '';
     const items = (project.coverObjects || []).map(o => {
       const x = clamp(Number(o.x) || 0, 0, 100);
@@ -508,7 +508,8 @@
       (async()=>{
         let rawUrl='',image;
         try{
-          const blob=dataBlob(item.src);
+          const blob=await fetch(item.src).then(r=>r.blob());
+          if(item.owner!==project||previewCache.get(item.id)!==item)return;
           rawUrl=URL.createObjectURL(blob);
           image=await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=rawUrl;});
           if(item.owner!==project||previewCache.get(item.id)!==item)return;
@@ -526,8 +527,9 @@
     }
   }
   function trimPreviewCache(){
-    if(previewCache.size<=256)return;
     const keep=new Set([...document.querySelectorAll('#bookMount [data-avatar-id],#assetList img[data-preview-icon]')].map(e=>Number(e.dataset.avatarId??e.dataset.previewIcon)));
+    // Drop queued work for offscreen icons; in-flight work is limited to two.
+    for(let i=previewQueue.length-1;i>=0;i--){const item=previewQueue[i];if(!keep.has(item.id)){previewQueue.splice(i,1);if(previewCache.get(item.id)===item)previewCache.delete(item.id);}}
     for(const [id,item] of previewCache){
       if(previewCache.size<=256)break;
       if(!keep.has(id)&&!item.pending){if(item.url)URL.revokeObjectURL(item.url);previewCache.delete(id);}
@@ -576,7 +578,7 @@
     byId('inspectorEmpty').hidden = true;
     byId('inspectorMessage').hidden = false;
     const layout=document.querySelector('.studio-layout');
-    if(matchMedia('(max-width: 1000px)').matches)layout.classList.add('left-closed');
+    if(matchMedia('(max-width: 1000px)').matches){layout.classList.add('left-closed');byId('expandLeft').setAttribute('aria-expanded','false');}
     layout.classList.remove('right-closed');
     byId('inspector').classList.add('is-open');
     byId('editCharacter').textContent = m.speaker || '시스템 메시지';
@@ -612,7 +614,7 @@
     byId('hiddenList').querySelectorAll('button').forEach(btn =>
       btn.addEventListener('click', () => {
         const msg = project.messages.find(x => x.id === Number(btn.dataset.restoreId));
-        if (msg && autoHidden(msg)) { inspectMessage(msg.id); toast('내용을 입력하면 다시 표시됩니다.'); return; }
+        if (msg && autoHidden(msg)) { if(msg.hidden){msg.hidden=false;markChanged();}inspectMessage(msg.id); toast('내용을 입력하면 다시 표시됩니다.'); return; }
         if (msg) { msg.hidden = false; markChanged(); renderHidden(); renderBook(); toast('대사를 복원했습니다.'); }
       })
     );
@@ -1125,7 +1127,7 @@
     });
   }
 
-  let savedAssets=null;
+  let savedAssets=null, persistedRevision=0;
   function assetSnapshot(p){return {images:[...p.images],standings:{...p.standings},crops:{...p.crops},coverImage:p.coverImage};}
   function equalRecord(a,b){const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>a[k]===b[k]);}
   function sameAssets(a,b){return !!a&&a.coverImage===b.coverImage&&equalRecord(a.images,b.images)&&equalRecord(a.standings,b.standings)&&equalRecord(a.crops,b.crops);}
@@ -1143,7 +1145,7 @@
         store.put({...meta,assetStorage:1},'current');
         tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error);
       });
-      savedAssets=assets;
+      savedAssets=assets;persistedRevision=version;
       if(version===revision)byId('saveStatus').textContent = '✓ 자동 저장됨';
     } catch(e) {
       byId('saveStatus').textContent = '저장 실패 · JSON 백업 권장';
@@ -1152,16 +1154,16 @@
   }
 
   async function initStorage() {
+    const initial=project,initialRevision=revision;
     try {
       dbHandle = await openDatabase();
-      const initial=project,initialRevision=revision;
       const raw = await new Promise((resolve,reject) => {
         const tx=dbHandle.transaction('projects','readonly'),store=tx.objectStore('projects');
         const req=store.get('current'),assets=store.get('assets-v1');
         tx.oncomplete=()=>{const p=req.result;if(p?.assetStorage===1){if(!assets.result)return reject(new Error('저장된 이미지 데이터 누락'));savedAssets=assets.result;resolve({...p,...assets.result});}else resolve(p);};
         tx.onerror=tx.onabort=()=>reject(tx.error);
       });
-      if(project!==initial||revision!==initialRevision||importBusy)return;
+      if(project!==initial||revision!==initialRevision||importBusy){if(revision!==initialRevision)markChanged();return;}
       if (raw && Array.isArray(raw.messages)) {
         acceptBackup(raw,false);
         byId('saveStatus').textContent = '✓ 이전 작업 복원됨';
@@ -1205,6 +1207,7 @@
       setChannel:c=>{previewChannel=c;byId('previewChannel').value=c;previewLimit=MAX_PREVIEW;previewPage=0;renderBook();}
     });
     wireAvatarViewer();
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&revision!==persistedRevision&&dbHandle&&!saveBusy){clearTimeout(saveTimer);saveProject();}});
     document.querySelectorAll('[data-panel]').forEach(btn =>
       btn.addEventListener('click', () => switchPanel(btn.dataset.panel))
     );
@@ -1282,7 +1285,7 @@
     });
     byId('searchInput').addEventListener('input', () => {clearTimeout(searchTimer);searchTimer=setTimeout(()=>{previewPage=0;renderBook();},160);});
     byId('previewChannel').addEventListener('change', e => {previewChannel=e.target.value;previewLimit=MAX_PREVIEW;previewPage=0;renderBook();});
-    const goPage=delta=>{previewPage+=delta;renderBook();byId('bookViewport').scrollIntoView({block:'start'});};
+    const goPage=delta=>{clearTimeout(searchTimer);previewPage+=delta;renderBook();byId('bookViewport').scrollTop=0;};
     byId('loadMoreBtn').addEventListener('click',()=>goPage(1));
     byId('prevPageBtn').addEventListener('click',()=>goPage(-1));
     byId('bookMount').addEventListener('click',e=>{
@@ -1300,7 +1303,7 @@
     byId('hideMessageBtn').addEventListener('click', () => {
       const m=project.messages.find(x=>x.id===selectedMessageId); if(!m)return;
       m.hidden=!m.hidden;const wasHidden=m.hidden;
-      clearInspector();renderBook();markChanged();toast(wasHidden?'로그북에서 대사를 숨겼습니다.':'대사를 다시 표시합니다.');
+      clearInspector();renderBook();renderHidden();markChanged();toast(wasHidden?'로그북에서 대사를 숨겼습니다.':'대사를 다시 표시합니다.');
     });
     byId('addChapterBtn').addEventListener('click', () => {
       if(selectedMessageId===null)return;

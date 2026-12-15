@@ -1,7 +1,7 @@
 name: Verify LOGWEAVER
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/stability-*']
   workflow_dispatch:
 
 jobs:
@@ -13,7 +13,9 @@ jobs:
         with:
           node-version: '22'
       - name: Validate JavaScript syntax
-        run: node --check app.js
+        run: |
+          node --check app.js
+          node --check studio.js
       - name: Check required studio files and controls
         run: |
           test -s index.html
@@ -23,8 +25,15 @@ jobs:
           const fs = require('fs');
           const html = fs.readFileSync('index.html', 'utf8');
           const js = fs.readFileSync('app.js', 'utf8');
-          const ids = [...js.matchAll(/byId\('([A-Za-z][A-Za-z0-9]*)'\)/g)].map(x => x[1]);
-          const missing = [...new Set(ids)].filter(id => !html.includes('id="' + id + '"'));
+          const studio = fs.readFileSync('studio.js', 'utf8');
+          const ids = [...js.matchAll(/byId\('([A-Za-z][A-Za-z0-9]*)'\)/g), ...studio.matchAll(/\$\('([A-Za-z][A-Za-z0-9]*)'\)/g)].map(x => x[1]);
+          const missing = [...new Set(ids)].filter(id => !(html + js).includes('id="' + id + '"'));
           if (missing.length) throw new Error('Missing HTML controls: ' + missing.join(', '));
           console.log('Verified', new Set(ids).size, 'control IDs');
           NODE
+      - name: Install browser smoke-test dependency
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+      - name: Browser smoke test (desktop and mobile)
+        run: node tests/browser-smoke.cjs
