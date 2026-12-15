@@ -68,6 +68,7 @@ function installStudio(api){
   $('emptyToggle').addEventListener('change',e=>{p().hideEmpty=e.target.checked;api.changed();});
   $('deleteEmpty').addEventListener('click',api.deleteEmpty);
   $('docsExportBtn').addEventListener('click',api.docsExport);
+  $('docxExportBtn').addEventListener('click',api.docxExport);
   $('channelTabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)api.setChannel(b.dataset.tab);});
   $('assetSearch').addEventListener('input',renderAssets);
   $('selectAssets').addEventListener('click',()=>{assets().forEach(a=>selected.add(a.id));renderAssets();});
@@ -147,4 +148,62 @@ function logDocsHtml(p,rows,api){
     return chapter+'<table width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:collapse;background-color:'+bg+';margin:0 0 8px"><tr>'+avatar+'<td valign="top" style="padding:8px;border-bottom:1px solid '+p.line+'"><p style="margin:0 0 4px;font-size:10pt;color:'+color+'"><strong>'+esc(m.speaker||'시스템')+'</strong><span style="color:'+ink+'">'+esc(meta)+'</span></p><p style="margin:0;'+ts+'">'+br(m.text)+'</p></td></tr></table>';
   }).join('');
   return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(p.title)+'</title></head><body style="background-color:'+paper+';'+ts+'"><h1 style="font-size:24pt;color:'+accent+'">'+br(p.title)+'</h1>'+block(p.subtitle)+block(p.author)+(api.validImage(p.coverImage)?'<p><img src="'+p.coverImage+'" width="400" alt="표지"></p>':'')+p.coverObjects.map(o=>block(o.text)).join('')+block(p.preface)+content+block(p.postface)+'</body></html>';
+}
+
+/* Editable Word export: real embedded images instead of HTML data-URI imports. */
+async function logDocsDocx(p,rows,api,Zip){
+  if(!Zip)throw Error('DOCX 라이브러리가 로딩되지 않았습니다.');
+  const zip=new Zip(),esc=s=>api.esc(String(s??'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,''));
+  const hex=(c,f='#333333')=>api.safeColor(c,f).slice(1).toUpperCase();
+  const text=(s,opt={})=>{
+    const prop='<w:rPr>'+(opt.bold?'<w:b/>':'')+'<w:color w:val="'+hex(opt.color)+'"/><w:sz w:val="'+(opt.size||22)+'"/></w:rPr>';
+    return String(s??'').split(/\r\n|\r|\n/).map((line,i)=>(i?'<w:r><w:br/></w:r>':'')+'<w:r>'+prop+'<w:t xml:space="preserve">'+esc(line)+'</w:t></w:r>').join('');
+  };
+  const para=(s,opt={})=>'<w:p><w:pPr><w:spacing w:after="'+(opt.after??100)+'"/>'+(opt.center?'<w:jc w:val="center"/>':'')+'</w:pPr>'+text(s,opt)+'</w:p>';
+  const rels=[],media=new Map();let picId=0,failed=0;
+  async function image(key,src,maxW,maxH,square=false){
+    if(!api.validImage(src))return '';
+    if(!media.has(key)){
+      try{
+        const im=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=src;});
+        const w=im.naturalWidth,h=im.naturalHeight,side=Math.min(w,h),sw=square?side:w,sh=square?side:h;
+        const scale=Math.min(1,(square?512:1600)/Math.max(sw,sh)),canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(sw*scale));canvas.height=Math.max(1,Math.round(sh*scale));
+        canvas.getContext('2d').drawImage(im,square?(w-side)/2:0,square?(h-side)/2:0,sw,sh,0,0,canvas.width,canvas.height);
+        const n=media.size+1,rid='rId'+n,name='image'+n+'.png';
+        zip.file('word/media/'+name,canvas.toDataURL('image/png').split(',')[1],{base64:true});
+        rels.push('<Relationship Id="'+rid+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/'+name+'"/>');
+        media.set(key,{rid,w:canvas.width,h:canvas.height});
+      }catch(e){failed++;media.set(key,null);}
+    }
+    const im=media.get(key);if(!im)return '';
+    const scale=Math.min(maxW/im.w,maxH/im.h,1),cx=Math.round(im.w*scale*9525),cy=Math.round(im.h*scale*9525),id=++picId;
+    return '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="'+cx+'" cy="'+cy+'"/><wp:docPr id="'+id+'" name="Picture '+id+'"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="'+id+'" name="Image '+id+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="'+im.rid+'"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+cx+'" cy="'+cy+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+  }
+  // White document paper avoids invisible text when Docs ignores page background.
+  function readable(c){
+    const h=hex(c),v=[0,2,4].map(n=>parseInt(h.slice(n,n+2),16));
+    const lum=v.reduce((s,x,i)=>s+[.2126,.7152,.0722][i]*(x/255<=.04045?x/255/12.92:((x/255+.055)/1.055)**2.4),0);
+    return lum>.18?'#'+v.map(x=>Math.round(x*.58).toString(16).padStart(2,'0')).join(''):'#'+h;
+  }
+  const content=[para(p.title,{bold:true,size:42,center:true,color:readable(p.accent)}),para(p.subtitle,{center:true}),para(p.author,{center:true})];
+  const cover=await image('cover',p.coverImage,480,480);
+  if(cover)content.push('<w:p><w:pPr><w:jc w:val="center"/></w:pPr>'+cover+'</w:p>');
+  for(const o of p.coverObjects)content.push(para(o.text,{center:true,color:readable(o.color)}));
+  if(p.preface)content.push(para(p.preface));
+  for(const m of rows){
+    if(p.chapters[m.id])content.push(para(p.chapters[m.id],{bold:true,size:30,color:readable(p.accent),after:180}));
+    const src=api.thumbnailFor(m.icon),avatar=!m.system&&p.layout!=='minimal'?await image('icon'+m.icon,src,p.avatar,p.avatar,true):'';
+    const meta=(p.showTime&&m.time?' · '+m.time:'')+(p.showChannel?' · '+m.channel:'');
+    const body='<w:p><w:pPr><w:spacing w:after="50"/></w:pPr>'+text(m.speaker||'시스템',{bold:true,color:readable(m.color),size:20})+text(meta,{color:'#666666',size:18})+'</w:p>'+para(m.text,{after:100});
+    const tc=(w,inside)=>'<w:tc><w:tcPr><w:tcW w:w="'+w+'" w:type="dxa"/><w:tcMar><w:top w:w="80" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar></w:tcPr>'+inside+'</w:tc>';
+    content.push('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:bottom w:val="single" w:sz="4" w:color="DDDDDD"/></w:tblBorders></w:tblPr><w:tblGrid>'+(avatar?'<w:gridCol w:w="1200"/>':'')+'<w:gridCol w:w="'+(avatar?7800:9000)+'"/></w:tblGrid><w:tr>'+(avatar?tc(1200,'<w:p>'+avatar+'</w:p>'):'')+tc(avatar?7800:9000,body)+'</w:tr></w:tbl><w:p><w:pPr><w:spacing w:after="0" w:line="40" w:lineRule="exact"/></w:pPr></w:p>');
+  }
+  if(p.postface)content.push(para(p.postface));
+  const xml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  zip.file('[Content_Types].xml',xml+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file('_rels/.rels',xml+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/_rels/document.xml.rels',xml+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels.join('')+'</Relationships>');
+  zip.file('word/document.xml',xml+'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'+content.join('')+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1200" w:right="1200" w:bottom="1200" w:left="1200"/></w:sectPr></w:body></w:document>');
+  return {blob:await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE'}),failed};
 }
