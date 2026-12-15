@@ -92,6 +92,7 @@ body.avatar-viewer-open{overflow:hidden}
 @media print{.avatar-viewer{display:none!important}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
+<script src="./studio.js" defer></script>
 <script src="./app.js" defer></script>
 </head>
 <body>
@@ -109,11 +110,12 @@ body.avatar-viewer-open{overflow:hidden}
 </header>
 <div class="studio-layout">
   <aside class="studio-sidebar">
-    <div class="sidebar-heading"><span>WORKSPACE</span><span class="sidebar-mark">LW / 01</span></div>
+    <div class="sidebar-heading"><span>WORKSPACE</span><button id="collapseLeft" class="btn tiny ghost" aria-label="왼쪽 패널 접기">‹</button></div>
     <nav class="panel-nav" aria-label="작업 영역">
       <button class="panel-nav-item active" data-panel="templates"><span>◈</span> 추천 디자인</button>
       <button class="panel-nav-item" data-panel="design"><span>◐</span> 스타일 조정</button>
       <button class="panel-nav-item" data-panel="cover"><span>▤</span> 표지 꾸미기</button>
+      <button class="panel-nav-item" data-panel="images"><span>▧</span> 이미지 / 크롭</button>
       <button class="panel-nav-item" data-panel="channels"><span>☷</span> 채팅 공개 범위</button>
       <button class="panel-nav-item" data-panel="cleanup"><span>⌫</span> 숨긴 대사 <span class="nav-count" id="hiddenCount">0</span></button>
       <button class="panel-nav-item" data-panel="publish"><span>↗</span> 내보내기 / 공유</button>
@@ -146,7 +148,20 @@ body.avatar-viewer-open{overflow:hidden}
       <div class="field-group"><label>자유 배치 장식</label><div class="button-pair"><button id="addTextBtn" class="btn ghost">＋ 텍스트</button><button id="addDecoBtn" class="btn ghost">＋ 장식</button></div><p class="help-text">표지 위의 장식을 드래그해 위치를 옮길 수 있습니다.</p></div>
       <div id="coverObjectEditor" class="object-editor" hidden><div class="field-group"><label for="objectText">선택한 장식</label><input id="objectText" maxlength="100"></div><div class="field-group"><label for="objectSize">크기</label><input id="objectSize" type="range" min="12" max="110"></div><button class="btn full danger" id="removeObjectBtn">장식 삭제</button></div>
     </div>
-    <div class="side-panel" id="panel-channels">
+    <div class="side-panel" id="panel-images">
+<div class="pane-header"><h2>이미지 / 크롭</h2><p>표정 차분을 선택해 같은 위치와 확대율을 적용합니다.</p></div>
+<input id="assetSearch" type="search" placeholder="캐릭터 이름 검색" aria-label="캐릭터 이름 검색">
+<div class="asset-actions"><button class="btn tiny ghost" id="selectAssets">검색 결과 선택</button><button class="btn tiny ghost" id="clearAssets">선택 해제</button></div>
+<div id="assetList" class="asset-list"></div><p id="assetCount" class="help-text"></p>
+<div id="cropControls" hidden><div class="crop-stage"><canvas id="cropSource" width="240" height="240" aria-label="크롭 영역"></canvas><canvas id="cropPreview" width="96" height="96" aria-label="아이콘 미리보기"></canvas></div>
+<label class="field-group">가로 중심 <input id="cropX" type="range" min="0" max="100" value="50"></label>
+<label class="field-group">세로 중심 <input id="cropY" type="range" min="0" max="100" value="35"></label>
+<label class="field-group">확대 <input id="cropZoom" type="range" min="1" max="8" step="0.1" value="1"></label>
+<button class="btn full primary" id="applyCrop">선택 이미지에 크롭 적용</button><button class="btn full ghost" id="resetCrop">선택 이미지 크롭 초기화</button>
+<label class="btn full ghost file-control">기준 스탠딩 등록 / 교체<input id="assetStandingInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+<button class="btn full ghost" id="viewAsset">기준 이미지 원본 크게 보기</button>
+<p class="help-text">이름을 누르면 크롭 기준이 바뀝니다. 체크박스로 일괄 적용 대상을 선택하세요. 원본은 유지됩니다.</p></div></div>
+<div class="side-panel" id="panel-channels">
       <div class="pane-header"><h2>채팅 공개 범위</h2><p>선택한 채팅만 공유용 파일에 포함됩니다.</p></div>
       <div class="privacy-note"><strong>🔒 비밀 채팅 주의</strong><p>HO·사담처럼 비공개로 보이는 탭은 처음 가져올 때 자동으로 제외합니다. 공유 전에 꼭 확인해 주세요.</p></div>
       <div class="channel-toolbar"><button id="publicOnlyBtn" class="btn ghost">공개 채팅만</button><button id="allChannelsBtn" class="btn ghost">모두 선택</button></div>
@@ -155,27 +170,29 @@ body.avatar-viewer-open{overflow:hidden}
     </div>
     <div class="side-panel" id="panel-cleanup">
       <div class="pane-header"><h2>숨긴 대사</h2><p>원본은 보관하고 로그북에서만 제외합니다.</p></div>
-      <div id="hiddenList" class="hidden-list"><p class="help-text">아직 숨긴 대사가 없습니다.</p></div>
+      <label class="check-row"><input id="emptyToggle" type="checkbox" checked> 비어 있는 대사 자동 숨김</label><p id="emptyCount" class="help-text"></p>
+<button id="deleteEmpty" class="btn full danger">빈 대사 영구 삭제</button><p class="help-text">시스템 메시지와 장면 제목이 붙은 대사는 유지합니다.</p>
+<div id="hiddenList" class="hidden-list"><p class="help-text">아직 숨긴 대사가 없습니다.</p></div>
     </div>
     <div class="side-panel" id="panel-publish">
       <div class="pane-header"><h2>내보내기 / 공유</h2><p>완성된 로그북을 독립형 웹페이지로 만듭니다.</p></div>
       <div class="share-stats"><div><span>포함할 대사</span><strong id="exportMsgCount">0</strong></div><div><span>공개 채팅</span><strong id="exportChannelCount">0</strong></div></div>
       <button class="btn primary full" id="exportPanelBtn">완성된 HTML 다운로드 ↗</button>
-      <button class="btn ghost full" id="backupPanelBtn">편집 프로젝트 JSON 백업</button>
+      <button class="btn ghost full" id="docsExportBtn">구글 독스 호환 HTML</button><p class="help-text">표와 인라인 서식을 사용하는 문서용 출력입니다.</p><button class="btn ghost full" id="backupPanelBtn">편집 프로젝트 JSON 백업</button>
       <p class="help-text">HTML 파일은 독립적으로 열 수 있습니다. 링크로 공유하려면 HTML 파일을 GitHub Pages 등 웹 호스팅에 올려 주세요. 로그 내용은 자동으로 서버에 업로드되지 않습니다.</p>
     </div>
     <div class="sidebar-bottom"><span class="local-dot"></span> 로컬에서 처리 · 자동 저장</div>
   </aside>
   <main class="editor-main">
     <div class="canvas-toolbar">
-      <div class="canvas-label"><strong>LIVE PREVIEW</strong><span id="messageCount">아직 불러온 로그가 없습니다.</span></div>
-      <div class="preview-tools"><input id="searchInput" type="search" placeholder="대사·캐릭터 검색" aria-label="대사 검색"><select id="previewChannel" aria-label="미리보기 채팅 필터"><option value="*">공개할 채팅 전체</option></select><button id="toggleCoverBtn" class="btn tiny ghost">표지 접기</button></div>
+      <div class="canvas-label"><button id="expandLeft" class="btn tiny ghost" aria-label="왼쪽 패널 열기" hidden>☰</button><strong>LOG CANVAS</strong><span id="messageCount">아직 불러온 로그가 없습니다.</span></div>
+      <div class="preview-tools"><input id="searchInput" type="search" placeholder="대사·캐릭터 검색" aria-label="대사 검색"><select id="previewChannel" aria-label="미리보기 채팅 필터"><option value="*">공개할 채팅 전체</option></select><button id="toggleCoverBtn" class="btn tiny ghost">표지 접기</button><button id="expandRight" class="btn tiny ghost" aria-label="오른쪽 패널 열기">▤</button></div>
     </div>
-    <div id="onboarding" class="onboarding"><div class="onboarding-icon">✦</div><h2>당신의 세션을, 하나의 작품으로.</h2><p>코코포리아에서 내보낸 JSON·ZIP·HTML을 올리면<br>대사와 캐릭터 이미지를 불러옵니다. JSON에는 스탠딩 이미지도 포함될 수 있습니다.</p><label class="btn primary big file-control">＋ 첫 로그 불러오기<input id="welcomeInput" type="file" accept=".zip,.json,.html,.htm" multiple></label><small>프로젝트는 이 브라우저에서 작업됩니다.</small></div>
+    <div id="channelTabs" class="channel-tabs" aria-label="공개 채팅 필터"></div><div id="onboarding" class="onboarding"><div class="onboarding-icon">✦</div><h2>당신의 세션을, 하나의 작품으로.</h2><p>코코포리아에서 내보낸 JSON·ZIP·HTML을 올리면<br>대사와 캐릭터 이미지를 불러옵니다. JSON에는 스탠딩 이미지도 포함될 수 있습니다.</p><label class="btn primary big file-control">＋ 첫 로그 불러오기<input id="welcomeInput" type="file" accept=".zip,.json,.html,.htm" multiple></label><small>프로젝트는 이 브라우저에서 작업됩니다.</small></div>
     <div id="bookViewport" class="book-viewport" hidden><div id="bookMount"></div><div class="load-footer"><button id="loadMoreBtn" class="btn ghost" hidden>이어서 보기 ↓</button></div></div>
   </main>
   <aside class="inspector" id="inspector">
-    <div class="inspector-title">QUICK GUIDE</div>
+    <div class="inspector-title">MESSAGE INSPECTOR <button id="collapseRight" class="btn tiny ghost" aria-label="오른쪽 패널 접기">›</button></div>
     <div id="inspectorEmpty"><div class="hint-symbol">✳</div><h3>미리보기를 편집하세요</h3><p>대사를 클릭하면 수정하거나 숨길 수 있습니다. 표지 장식은 마우스나 손가락으로 움직일 수 있습니다.</p><div class="guide-steps"><span>01 · 파일 불러오기</span><span>02 · 프리셋 선택</span><span>03 · 실수한 대사 숨기기</span><span>04 · HTML 내보내기</span></div></div>
     <div id="inspectorMessage" hidden><h3>대사 편집</h3><div id="editCharacter" class="edit-character"></div><label for="editMessageText">대사 내용</label><textarea id="editMessageText" rows="8"></textarea><div id="editMessageChannel" class="edit-detail"></div><button id="saveMessageBtn" class="btn primary full">수정 내용 저장</button><button id="hideMessageBtn" class="btn danger full">이 대사 숨기기</button><button id="addChapterBtn" class="btn ghost full">이 앞에 장면 제목 넣기</button><button id="removeChapterBtn" class="btn ghost full" hidden>이 장면 제목 삭제</button><button id="closeInspectorBtn" class="btn text-button full">선택 해제</button></div>
   </aside>
