@@ -884,7 +884,7 @@
     const link = document.createElement('a');
     link.href = url; link.download = name.replace(/[\\/:*?"<>|]/g, '_');
     document.body.appendChild(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   function backupProject() {
@@ -1180,11 +1180,33 @@
     const chapters={};project.messages=project.messages.filter(m=>!ids.has(m.id)).map((m,i)=>{if(project.chapters[m.id])chapters[i]=project.chapters[m.id];return {...m,id:i};});
     project.chapters=chapters;clearInspector();renderChannels();renderBook();renderHidden();markChanged();toast(ids.size+'개 삭제했습니다.');
   }
-  function exportDocsHtml(){
+  async function exportDocsHtml(){
     const rows=includedMessageList();
     if(!rows.length)return toast('내보낼 공개 대사가 없습니다.');
-    const html=logDocsHtml(project,rows,{esc,channelStyle,thumbnailFor,safeColor,validImage});
-    downloadText(html,(project.title||'LOGWEAVER')+'_docs.html','text/html;charset=utf-8');
+    const btn=byId('docsExportBtn');if(btn.disabled)return;btn.disabled=true;
+    const label=btn.textContent;btn.textContent='HTML 생성 중…';
+    const p={...project,coverObjects:project.coverObjects.map(o=>({...o})),chapters:{...project.chapters}};
+    const frozen=rows.map(m=>({...m})),sources=new Map(),styles=new Map(),thumbs=new Map();
+    try{
+      for(const m of frozen){if(!sources.has(m.icon))sources.set(m.icon,thumbnailFor(m.icon));if(!styles.has(m.channel))styles.set(m.channel,channelStyle(m.channel));}
+      toast('문서용 이미지를 최적화하고 있습니다.');
+      let failed=0;
+      for(const [id,src] of sources){
+        if(!validImage(src))continue;
+        try{
+          const im=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=src;});
+          const canvas=document.createElement('canvas'),side=Math.min(im.naturalWidth,im.naturalHeight);
+          canvas.width=canvas.height=96;
+          const ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,96,96);
+          ctx.drawImage(im,(im.naturalWidth-side)/2,(im.naturalHeight-side)/2,side,side,0,0,96,96);
+          thumbs.set(id,canvas.toDataURL('image/jpeg',.72));
+        }catch(e){failed++;}
+      }
+      const html=logDocsHtml(p,frozen,{esc,channelStyle:c=>styles.get(c),thumbnailFor:id=>thumbs.get(id)||'',safeColor,validImage});
+      downloadText(html,(p.title||'LOGWEAVER')+'_docs.html','text/html;charset=utf-8');
+      toast(failed?'HTML 다운로드 요청 · 이미지 '+failed+'개 변환 실패':'HTML 다운로드를 요청했습니다.');
+    }catch(e){toast('문서 HTML 내보내기 실패: '+e.message);}
+    finally{btn.disabled=false;btn.textContent=label;}
   }
   async function exportDocx(){
     const rows=includedMessageList();if(!rows.length)return toast('내보낼 공개 대사가 없습니다.');
