@@ -3,6 +3,7 @@
   'use strict';
 
   const PRESETS = [
+    {id:'coco', name:'코코포리아 다크', desc:'검은 배경 · 정사각 아이콘 · 얇은 구분선', paper:'#242426', surface:'#2c2c30', ink:'#eeeeee', muted:'#a5a5aa', accent:'#e5a9bc', line:'#414145', font:'serif', layout:'classic'},
     {id:'classic', name:'클래식 북', desc:'크림빛 종이와 차분한 명조체', paper:'#f4eee6', surface:'#fffaf3', ink:'#403338', muted:'#8b777b', accent:'#a37486', line:'#dfcece', font:'serif', layout:'classic'},
     {id:'night', name:'다크 아카이브', desc:'짙은 자주빛과 고전 기록물', paper:'#25222d', surface:'#302b38', ink:'#eee4ef', muted:'#b5a5b8', accent:'#d2a1c0', line:'#49404f', font:'serif', layout:'classic'},
     {id:'modern', name:'모던 로그', desc:'글 읽기에 집중하는 간결한 편집', paper:'#f1f3f7', surface:'#ffffff', ink:'#273241', muted:'#758092', accent:'#6386ac', line:'#d9dfe7', font:'sans', layout:'minimal'},
@@ -11,6 +12,7 @@
     {id:'forest', name:'포레스트', desc:'따뜻한 녹색의 탐험 기록', paper:'#e9eee4', surface:'#f8faf4', ink:'#354235', muted:'#728072', accent:'#6e8e74', line:'#cdd8cb', font:'serif', layout:'classic'}
   ];
   const CHANNEL_PALETTES = {
+    coco:{main:'#3b333b',chat:'#34343a',info:'#313840',other:'#3c3833'},
     classic:{main:'#f3dce1',chat:'#e5e1e3',info:'#e0e5ef',other:'#ede7d8'},
     night:{main:'#493544',chat:'#35313d',info:'#303e53',other:'#484131'},
     modern:{main:'#e2ebf7',chat:'#e7e9ed',info:'#e1f0ed',other:'#f0e7dd'},
@@ -39,10 +41,10 @@
     return {
       schema:3, title:'새 로그북', subtitle:'우리의 이야기를 기록하다', author:'',
       preface:'', postface:'', coverImage:'',
-      preset:'classic', paper:PRESETS[0].paper, accent:PRESETS[0].accent, 
+      preset:'coco', paper:PRESETS[0].paper, accent:PRESETS[0].accent, 
       ink:PRESETS[0].ink, muted:PRESETS[0].muted, surface:PRESETS[0].surface, line:PRESETS[0].line,
       font:'serif', layout:'classic', avatar:46, spacing:19,
-      showTime:false, showChannel:false, hideEmpty:true, crops:{}, cropSettings:{},
+      showTime:true, showChannel:false, hideEmpty:true, crops:{}, cropSettings:{},
       messages:[], images:[], standings:{}, includedChannels:[], channelStyles:{}, channelRoles:{}, chapters:{}, coverObjects:[]
     };
   }
@@ -50,6 +52,7 @@
   let project = freshProject(), studio;
   let currentPanel = 'templates', previewChannel = '*', previewLimit = MAX_PREVIEW;
   let selectedMessageId = null, selectedCoverId = null, showCover = true;
+  let importBusy = false;
   let saveTimer = null, toastTimer = null, dbHandle = null, saveBusy = false;
   let activeAvatarId = -1, activeAvatarName = '', viewerUseStanding = false, viewerReturnFocus = null;
 
@@ -94,6 +97,7 @@
       muted:t.muted, surface:t.surface, line:t.line, font:t.font, layout:t.layout,
       avatar:46, spacing:19
     });
+    if(t.id==='coco')project.showTime=true;
     project.channelStyles = {};
     channels().forEach(ch => {
       const role = channelRole(ch.name);
@@ -417,11 +421,22 @@
     });
   }
 
+  function displayDate(m){
+    if(m.timestamp){
+      const date=new Date(m.timestamp);
+      if(Number.isFinite(date.getTime())){
+        const pad=n=>String(n).padStart(2,'0');
+        return date.getFullYear()+'/'+pad(date.getMonth()+1)+'/'+pad(date.getDate());
+      }
+    }
+    return m.time||'';
+  }
   function messageHtml(m, editable, assetClass) {
     const id = Number(m.id);
     const style = channelStyle(m.channel);
     const mode = ['normal','box','line','muted'].includes(style.mode) ? style.mode : 'normal';
     const accent = safeColor(style.color,'#dedede');
+    if (m.centered) return '<div class="log-centered log-text'+(editable&&selectedMessageId===id?' is-selected':'')+'" '+(editable?'data-msg-id="'+id+'"':'')+'>'+esc(m.text)+'</div>';
     if (m.system) {
       return '<div class="log-system channel-mode-' + mode + '" style="--channel-accent:' + accent + '" ' + (editable ? 'data-msg-id="' + id + '"' : '') + '>' + esc(m.text) + '</div>';
     }
@@ -432,7 +447,8 @@
       ' 이미지 크게 보기"' + (assetClass ? '' : ' style="background-image:url(&quot;' + src + '&quot;)"') +
       '></button>' : '<span class="log-avatar">✦</span>';
     const color = safeColor(m.color, project.accent);
-    const time = project.showTime && m.time ? '<span class="log-time">' + esc(m.time) + '</span>' : '';
+    const stamp=project.layout==='classic'?displayDate(m):m.time;
+    const time = project.showTime && stamp ? '<span class="log-time">' + esc(stamp) + '</span>' : '';
     const channel = project.showChannel ? '<span class="log-channel">' + esc(m.channel) + '</span>' : '';
     return '<article class="log-row channel-mode-' + mode + ' ' + (editable && selectedMessageId === id ? 'is-selected' : '') +
       '" style="--speaker:' + color + ';--channel-accent:' + accent + '" ' + (editable ? 'data-editable="true" data-msg-id="' + id + '"' : '') + '>' +
@@ -501,11 +517,12 @@
     byId('editCharacter').textContent = m.speaker || '시스템 메시지';
     byId('editCharacter').style.color = safeColor(m.color, project.accent);
     byId('editMessageText').value = m.text;
+    byId('centerMessageToggle').checked=!!m.centered;
     byId('editMessageChannel').textContent = '채팅: ' + m.channel + (m.time ? ' · ' + m.time : '');
     byId('hideMessageBtn').textContent = m.hidden ? '대사 숨김 해제' : '이 대사 숨기기';
     byId('removeChapterBtn').hidden = !project.chapters[id];
-    byId('bookMount').querySelectorAll('.log-row.is-selected').forEach(el => el.classList.remove('is-selected'));
-    const row = byId('bookMount').querySelector('.log-row[data-msg-id="' + id + '"]');
+    byId('bookMount').querySelectorAll('[data-msg-id].is-selected').forEach(el => el.classList.remove('is-selected'));
+    const row = byId('bookMount').querySelector('[data-msg-id="' + id + '"]');
     if (row) row.classList.add('is-selected');
   }
 
@@ -514,7 +531,7 @@
     byId('inspectorEmpty').hidden = false;
     byId('inspectorMessage').hidden = true;
     byId('inspector').classList.remove('is-open');
-    byId('bookMount').querySelectorAll('.log-row.is-selected').forEach(el => el.classList.remove('is-selected'));
+    byId('bookMount').querySelectorAll('[data-msg-id].is-selected').forEach(el => el.classList.remove('is-selected'));
   }
 
   function renderHidden() {
@@ -597,30 +614,33 @@
   }
 
 
-  function parseCocofoliaJson(raw, imageIds) {
+  function parseCocofoliaJson(raw, imageIds, target=project) {
     // COCOfolia JSON log: messages[] and images{imageHash: data:image/...;base64,...}.
-    if (!raw || !Array.isArray(raw.messages) || !raw.images ||
-        typeof raw.images !== 'object' || Array.isArray(raw.images))
-      throw new Error('코코포리아 JSON 로그 형식이 아닙니다. LOGWEAVER 백업은 복원 버튼을 이용해 주세요.');
+    if (raw && Array.isArray(raw.messages) && Array.isArray(raw.images) && ('preset' in raw || 'schema' in raw)) throw new Error('LOGWEAVER 편집 백업은 복원 버튼을 이용해 주세요.');
+    if (!raw || !Array.isArray(raw.messages)) throw new Error('코코포리아 JSON 로그의 messages 배열을 찾지 못했습니다.');
+    const images=raw.images && typeof raw.images==='object'?raw.images:{};
+    if(raw.messages.length&&!raw.messages.some(m=>m&&typeof m==='object'&&('text' in m||'extend' in m)&&('name' in m||'channelName' in m||'channel' in m||'createdAt' in m||'type' in m)))throw new Error('코코포리아 채팅 대사 형식이 아닙니다. 룸 데이터가 아닌 채팅 로그를 선택해 주세요.');
 
     const resolvedImages = new Map();
     const resolveImage = hash => {
-      if (typeof hash !== 'string' || !Object.prototype.hasOwnProperty.call(raw.images, hash)) return -1;
+      if ((typeof hash !== 'string' && typeof hash !== 'number') || !Object.prototype.hasOwnProperty.call(images, hash)) return -1;
       if (resolvedImages.has(hash)) return resolvedImages.get(hash);
-      const src = raw.images[hash];
+      const value=images[hash];
+      const src=typeof value==='string'?value:value?.dataUrl||value?.data||value?.src;
       if (!validImage(src)) { resolvedImages.set(hash, -1); return -1; }
       if (!imageIds.has(src)) {
-        imageIds.set(src, project.images.length);
-        project.images.push(src);
+        imageIds.set(src, target.images.length);
+        target.images.push(src);
       }
       const id = imageIds.get(src);
       resolvedImages.set(hash, id);
       return id;
     };
-    return raw.messages.filter(m => m && typeof m === 'object' && !Array.isArray(m)).map((m, index) => {
-      const createdAt = Number(m.createdAt);
-      const hasTime = Number.isFinite(createdAt) && createdAt > 0 && createdAt < 8.64e15;
-      const date = hasTime ? new Date(createdAt) : null;
+    return raw.messages.filter(m => m && typeof m === 'object' && !Array.isArray(m) && ('text' in m || 'extend' in m)).map((m, index) => {
+      const rawTime=m.createdAt??m.timestamp??m.time;
+      const n=Number(rawTime);
+      const ms=rawTime&&Number.isFinite(n)?(n<1e11?n*1000:n):Date.parse(rawTime);
+      const date=Number.isFinite(ms)&&ms>0&&ms<8.64e15?new Date(ms):null;
       const roll = m.extend && typeof m.extend === 'object' && m.extend.roll;
       const result = roll && roll.secret !== true && typeof roll.result === 'string' ? roll.result.trim() : '';
       const originalText = String(m.text ?? '');
@@ -628,7 +648,7 @@
         id:index, channel:String(m.channelName || m.channel || '메인').slice(0,100),
         speaker:String(m.name || '').trim().slice(0,300),
         text:originalText + (result && !originalText.includes(result) ? '\n' + result : ''),
-        color:safeColor(m.color, project.accent),
+        color:safeColor(m.color, target.accent),
         icon:resolveImage(m.iconImage),
         time:date ? date.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false}) : '',
         timestamp:date ? date.toISOString() : '',
@@ -638,15 +658,15 @@
     });
   }
 
-  function parseLog(html, fallbackChannel, imageIds) {
+  function parseLog(html, fallbackChannel, imageIds, target=project) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const avatarMap = extractAvatarMap(doc);
     const assets = new Map();
     const iconId = src => {
       if (!validImage(src)) return -1;
       if (imageIds.has(src)) return imageIds.get(src);
-      const index = project.images.length;
-      project.images.push(src);
+      const index = target.images.length;
+      target.images.push(src);
       imageIds.set(src, index);
       return index;
     };
@@ -669,7 +689,7 @@
         const avatarEl = el.querySelector('.avatar');
         const avatarClass = avatarEl ? [...avatarEl.classList].find(x => /^avatar-image-\d+$/.test(x)) : null;
         const colorStyle = name ? name.getAttribute('style') || '' : '';
-        const color = (colorStyle.match(/--speaker-color\s*:\s*(#[0-9a-f]{6})/i) || [])[1] || project.accent;
+        const color = (colorStyle.match(/--speaker-color\s*:\s*(#[0-9a-f]{6})/i) || [])[1] || target.accent;
         result.push({
           id:result.length, channel, speaker:name ? name.textContent.trim() : '',
           text:textOf(body), color, icon:avatarClass ? resolve(avatarClass.replace('avatar-image-','')) : -1,
@@ -685,7 +705,7 @@
       if (n && t) {
         result.push({
           id:result.length, channel:fallbackChannel || '메인', speaker:n.textContent.trim(),
-          text:textOf(t), color:project.accent, icon:-1, time:'', timestamp:'',
+          text:textOf(t), color:target.accent, icon:-1, time:'', timestamp:'',
           system:false, hidden:false
         });
         return;
@@ -703,7 +723,7 @@
       const color = (colorStyle.match(/(?:^|;)\s*color\s*:\s*(#[0-9a-f]{6})(?=\s*(?:;|$|!important))/i) || [])[1];
       result.push({
         id:result.length, channel, speaker, text:textOf(spans[2]),
-        color:safeColor(color, project.accent), icon:-1, time:'', timestamp:'',
+        color:safeColor(color, target.accent), icon:-1, time:'', timestamp:'',
         system:!speaker || speaker === 'system', hidden:false
       });
     });
@@ -721,68 +741,74 @@
   }
 
 
+  function classifyLogText(data){
+    const text=String(data).replace(/^\uFEFF/,'').trimStart();
+    if(text.startsWith('{')||text.startsWith('['))return {json:true,data:text};
+    if(text.startsWith('<'))return {json:false,data:text};
+    return null;
+  }
+
   async function handleSourceFiles(files) {
     if (!files.length) return;
+    if(importBusy)return toast('이미 로그를 읽는 중입니다.');
+    importBusy=true;
     byId('saveStatus').textContent = '로그 분석 중…';
-    const logFiles = [];
+    const logFiles=[],errors=[];
     try {
       for (const file of files) {
-        if (/\.zip$/i.test(file.name)) {
-          if (!window.JSZip) throw new Error('ZIP 읽기 라이브러리가 로딩되지 않았습니다. 인터넷 연결을 확인해 주세요.');
-          const zip = await JSZip.loadAsync(file);
-          for (const [name, entry] of Object.entries(zip.files)) {
-            if (!entry.dir && /\.(?:html?|json)$/i.test(name) && !name.startsWith('__MACOSX/'))
-              logFiles.push({name, entry, zip:true, json:/\.json$/i.test(name)});
+        try{
+          const signature=new Uint8Array(await file.slice(0,4).arrayBuffer());
+          const isZip=signature[0]===0x50&&signature[1]===0x4b;
+          if(isZip){
+            if(!window.JSZip)throw new Error('ZIP 라이브러리가 로딩되지 않았습니다.');
+            const zip=await JSZip.loadAsync(file);
+            for(const [name,entry] of Object.entries(zip.files)){
+              if(entry.dir||name.startsWith('__MACOSX/')||!/\.(?:html?|json|txt)$/i.test(name))continue;
+              const detected=classifyLogText(await entry.async('string'));
+              if(detected)logFiles.push({name,...detected});
+            }
+          }else{
+            const detected=classifyLogText(await file.text());
+            if(detected)logFiles.push({name:file.name,...detected});
+            else errors.push(file.name+': JSON/HTML 내용을 찾지 못했습니다.');
           }
-        } else if (/\.(?:html?|json)$/i.test(file.name)) {
-          logFiles.push({name:file.name, entry:file, zip:false, json:/\.json$/i.test(file.name)});
+        }catch(e){errors.push(file.name+': '+e.message);}
+      }
+      if(!logFiles.length)throw new Error(errors[0]||'JSON·HTML 로그를 찾지 못했습니다.');
+      const next=freshProject();
+      next.title=titleFromFilename(files[0].name);
+      const imageIds=new Map(),combined=[];
+      // Prefer valid JSON logs, but use HTML when the JSON candidates are unrelated or unreadable.
+      for(const kind of [true,false]){
+        const candidates=logFiles.filter(f=>f.json===kind);
+        const aggregate=candidates.find(f=>/\[(?:すべて|전체|all)\]/i.test(f.name));
+        const chosen=aggregate?[aggregate]:candidates;
+        for(const file of chosen){
+          try{
+            const part=file.json?parseCocofoliaJson(JSON.parse(file.data),imageIds,next):parseLog(file.data,channelFromFilename(file.name),imageIds,next);
+            if(!part.length){errors.push(file.name+': 대사가 없습니다.');continue;}
+            for(const m of part){m.id=combined.length;combined.push(m);}
+          }catch(e){errors.push(file.name+': '+e.message);}
         }
+        if(combined.length)break;
       }
-      if (!logFiles.length) throw new Error('HTML 또는 JSON 로그를 찾지 못했습니다.');
-      // Prefer JSON when both are in one export: it carries the full inline images
-      // and avoids importing the same session twice.
-      const preferred = logFiles.some(f => f.json) ? logFiles.filter(f => f.json) : logFiles;
-      const aggregate = preferred.find(f => /\[(?:すべて|전체|all)\]/i.test(f.name));
-      const chosen = aggregate ? [aggregate] : preferred;
-      const next = freshProject();
-      next.title = titleFromFilename(aggregate ? aggregate.name : files[0].name);
-      closeAvatarViewer();
-      project = next;
-      const imageIds = new Map(), combined = [];
-      for (const file of chosen) {
-        const data = file.zip ? await file.entry.async('string') : await file.entry.text();
-        const part = file.json
-          ? parseCocofoliaJson(JSON.parse(data), imageIds)
-          : parseLog(data, channelFromFilename(file.name), imageIds);
-        for (const m of part) { m.id = combined.length; combined.push(m); }
+      if(!combined.length)throw new Error(errors[0]||'코코포리아 채팅 로그 형식을 읽지 못했습니다.');
+      if(logFiles.length>1&&combined.every(m=>Number.isFinite(Date.parse(m.timestamp)))){
+        combined.sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp)||a.id-b.id);
+        combined.forEach((m,i)=>m.id=i);
       }
-      if (!aggregate && chosen.length > 1) {
-        combined.forEach((m,i) => m._order = i);
-        combined.sort((a,b) => {
-          const av = Date.parse(a.timestamp), bv = Date.parse(b.timestamp);
-          if (!Number.isFinite(av) || !Number.isFinite(bv)) return a._order - b._order;
-          return av - bv || a._order - b._order;
-        });
-        combined.forEach((m,i) => { m.id = i; delete m._order; });
-      }
-      if (!combined.length) throw new Error('대사 형식을 읽지 못했습니다. 코코포리아 내보내기 파일인지 확인해 주세요.');
-      project.messages = combined;
-      project.channelStyles = {};
-      project.channelRoles = {};
-      project.includedChannels = channels().filter(ch => !isPrivateChannel(ch.name)).map(ch => ch.name);
-      selectedMessageId = null; selectedCoverId = null; previewChannel = '*';
-      previewLimit = MAX_PREVIEW; showCover = true;
-      byId('searchInput').value = '';
-      clearInspector();
-      syncProjectInputs(); syncDesignInputs(); renderPresets(); renderChannels(); renderBook(); renderHidden();
+      next.messages=combined;
+      // Commit only after a successful parse: failed imports never destroy the existing project.
+      closeAvatarViewer();project=next;
+      project.includedChannels=channels().filter(ch=>!isPrivateChannel(ch.name)).map(ch=>ch.name);
+      selectedMessageId=null;selectedCoverId=null;previewChannel='*';previewLimit=MAX_PREVIEW;showCover=true;
+      byId('searchInput').value='';
+      clearInspector();syncProjectInputs();syncDesignInputs();renderPresets();renderChannels();renderBook();renderHidden();
       markChanged();
-      toast(number(combined.length) + '개 대사를 가져왔습니다. 이미지 ' + number(project.images.length) + '장 ✦');
-    } catch (e) {
-      console.error(e);
-      toast('불러오기 실패: ' + e.message);
-      byId('saveStatus').textContent = '오류 발생';
-      if (!project.messages.length) { project = freshProject(); renderBook(); }
-    }
+      toast(number(combined.length)+'개 대사 · 이미지 '+number(project.images.length)+'장'+(errors.length?' · 읽지 못한 파일 '+errors.length+'개':''));
+    }catch(e){
+      console.error(e);toast('불러오기 실패: '+e.message);byId('saveStatus').textContent='불러오기 실패 · 이전 작업 유지';
+    }finally{importBusy=false;}
   }
 
   function downloadText(content, name, mime) {
@@ -826,7 +852,7 @@
       color:safeColor(m.color, '#a37486'),
       icon:Number.isInteger(m.icon) && m.icon >= 0 && m.icon < p.images.length ? m.icon : -1,
       time:String(m.time || ''), timestamp:String(m.timestamp || ''),
-      system:!!m.system, hidden:!!m.hidden
+      system:!!m.system, hidden:!!m.hidden, centered:!!m.centered
     }));
     p.channelRoles = {};
     if (raw.channelRoles && typeof raw.channelRoles === 'object') for(const [name,role] of Object.entries(raw.channelRoles)) {
@@ -861,8 +887,8 @@
     p.layout = ['classic','bubble','minimal'].includes(raw.layout) ? raw.layout : 'classic';
     p.avatar = clamp(Number(raw.avatar)||46,28,78);
     p.spacing = clamp(Number(raw.spacing)||19,7,32);
-    p.showTime = !!raw.showTime; p.showChannel = !!raw.showChannel;
-    p.includedChannels = Array.isArray(raw.includedChannels) ? raw.includedChannels.map(String) : channels().map(c => c.name);
+    p.showTime = raw.showTime !== undefined ? !!raw.showTime : p.preset==='coco'; p.showChannel = !!raw.showChannel;
+    p.includedChannels = Array.isArray(raw.includedChannels) ? raw.includedChannels.map(String) : [...new Set(p.messages.map(m=>m.channel))].filter(c=>!isPrivateChannel(c));
     return p;
   }
 
@@ -1106,6 +1132,9 @@
     ['sourceInput','welcomeInput'].forEach(id => byId(id).addEventListener('change', e => {
       handleSourceFiles([...e.target.files]); e.target.value = '';
     }));
+    const dropZone=document.querySelector('.editor-main');
+    dropZone.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer?.types||[]).includes('Files'))e.preventDefault();});
+    dropZone.addEventListener('drop',e=>{if(e.dataTransfer?.files?.length){e.preventDefault();handleSourceFiles([...e.dataTransfer.files]);}});
     byId('restoreInput').addEventListener('change', e => {
       if (e.target.files[0]) restoreFile(e.target.files[0]);
       e.target.value = '';
@@ -1180,7 +1209,7 @@
     });
     byId('saveMessageBtn').addEventListener('click', () => {
       const m=project.messages.find(x=>x.id===selectedMessageId); if(!m)return;
-      m.text=byId('editMessageText').value;renderBook();renderHidden();markChanged();toast(autoHidden(m)?'빈 대사를 자동으로 숨겼습니다.':'대사를 수정했습니다.');
+      m.text=byId('editMessageText').value;m.centered=byId('centerMessageToggle').checked;renderBook();renderHidden();markChanged();toast(autoHidden(m)?'빈 대사를 자동으로 숨겼습니다.':'대사를 수정했습니다.');
     });
     byId('hideMessageBtn').addEventListener('click', () => {
       const m=project.messages.find(x=>x.id===selectedMessageId); if(!m)return;

@@ -145,7 +145,9 @@ function logDocsHtml(p,rows,api){
   const content=rows.map(m=>{
     const chapter=p.chapters[m.id]?'<h2 style="color:'+accent+';font-size:16pt">'+br(p.chapters[m.id])+'</h2>':'';
     const st=api.channelStyle(m.channel),color=readable(m.color),src=api.thumbnailFor(m.icon),channelColor=api.safeColor(st.color,paper),bg=st.mode==='normal'||st.mode==='muted'?'#'+[1,3,5].map(i=>Math.round(255*.8+parseInt(channelColor.slice(i,i+2),16)*.2).toString(16).padStart(2,'0')).join(''):paper;
-    const meta=(p.showTime&&m.time?' · '+m.time:'')+(p.showChannel?' · '+m.channel:'');
+    const date=m.timestamp&&Number.isFinite(Date.parse(m.timestamp))?new Date(m.timestamp).toLocaleDateString('sv-SE').replaceAll('-','/'):m.time;
+    const meta=(p.showTime&&date?' · '+date:'')+(p.showChannel?' · '+m.channel:'');
+    if(m.centered)return chapter+'<p style="text-align:center;white-space:pre-wrap;'+ts+'">'+br(m.text)+'</p>';
     const avatar=api.validImage(src)&&p.layout!=='minimal'&&!m.system?'<td width="64" valign="top" style="padding:8px"><img src="'+src+'" width="'+p.avatar+'" height="'+p.avatar+'" alt=""></td>':'';
     return chapter+'<table width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:collapse;background-color:'+bg+';margin:0 0 8px"><tr>'+avatar+'<td valign="top" style="padding:8px;border-bottom:1px solid '+p.line+'"><p style="margin:0 0 4px;font-size:10pt;color:'+color+'"><strong>'+esc(m.speaker||'시스템')+'</strong><span style="color:'+ink+'">'+esc(meta)+'</span></p><p style="margin:0;'+ts+'">'+br(m.text)+'</p></td></tr></table>';
   }).join('');
@@ -195,8 +197,10 @@ async function logDocsDocx(p,rows,api,Zip){
   if(p.preface)content.push(para(p.preface));
   for(const m of rows){
     if(p.chapters[m.id])content.push(para(p.chapters[m.id],{bold:true,size:30,color:readable(p.accent),after:180}));
+    if(m.centered){content.push(para(m.text,{center:true,size:26,after:180}));continue;}
     const src=api.thumbnailFor(m.icon),avatar=!m.system&&p.layout!=='minimal'?await image('icon'+m.icon,src,p.avatar,p.avatar,true):'';
-    const meta=(p.showTime&&m.time?' · '+m.time:'')+(p.showChannel?' · '+m.channel:'');
+    const date=m.timestamp&&Number.isFinite(Date.parse(m.timestamp))?new Date(m.timestamp).toLocaleDateString('sv-SE').replaceAll('-','/'):m.time;
+    const meta=(p.showTime&&date?' · '+date:'')+(p.showChannel?' · '+m.channel:'');
     const body='<w:p><w:pPr><w:spacing w:after="50"/></w:pPr>'+text(m.speaker||'시스템',{bold:true,color:readable(m.color),size:20})+text(meta,{color:'#666666',size:18})+'</w:p>'+para(m.text,{after:100});
     const tc=(w,inside)=>'<w:tc><w:tcPr><w:tcW w:w="'+w+'" w:type="dxa"/><w:tcMar><w:top w:w="80" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar></w:tcPr>'+inside+'</w:tc>';
     content.push('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:bottom w:val="single" w:sz="4" w:color="DDDDDD"/></w:tblBorders></w:tblPr><w:tblGrid>'+(avatar?'<w:gridCol w:w="1200"/>':'')+'<w:gridCol w:w="'+(avatar?7800:9000)+'"/></w:tblGrid><w:tr>'+(avatar?tc(1200,'<w:p>'+avatar+'</w:p>'):'')+tc(avatar?7800:9000,body)+'</w:tr></w:tbl><w:p><w:pPr><w:spacing w:after="0" w:line="40" w:lineRule="exact"/></w:pPr></w:p>');

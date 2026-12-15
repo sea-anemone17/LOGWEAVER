@@ -63,6 +63,32 @@
 .book-root .book-empty{padding:75px 25px;text-align:center;color:var(--muted);font-size:13px}
 @media(max-width:600px){.book-root .book-cover{min-height:290px}.book-root .book-messages{padding:12px 17px 50px}.book-root .log-row{gap:10px}.book-root .log-header{gap:5px}.book-root .log-text{font-size:13px}}
 @media print{.book-root{print-color-adjust:exact;-webkit-print-color-adjust:exact}.book-root .book-cover{break-after:page;min-height:95vh}.book-root .log-row,.book-root .log-system{break-inside:avoid}.book-root .book-chapter{break-before:page}}
+
+/* Flat CCFOLIA log transcript: preserve the book palette, remove the per-row cards. */
+.book-root[data-layout="classic"] .book-messages{padding:18px clamp(14px,4%,36px) 58px;max-width:1000px}
+.book-root[data-layout="classic"] .log-row{display:flex;align-items:flex-start;gap:clamp(12px,2.4vw,20px);padding:var(--spacing) 0;margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;box-shadow:none}
+.book-root[data-layout="classic"] .log-row.channel-mode-line{border-left:3px solid var(--channel-accent);padding-left:10px}
+.book-root[data-layout="classic"] .log-row.channel-mode-box{background:color-mix(in srgb,var(--channel-accent) 10%,transparent);border-left:3px solid var(--channel-accent);padding-left:10px}
+.book-root[data-layout="classic"] .log-row.channel-mode-muted{background:color-mix(in srgb,var(--channel-accent) 8%,transparent)}
+.book-root[data-layout="classic"] .log-avatar{border-radius:0;background-color:color-mix(in srgb,var(--surface) 80%,transparent)}
+.book-root[data-layout="classic"] .log-header{gap:6px;margin:0 0 5px}
+.book-root[data-layout="classic"] .log-name{font:700 15px/1.45 system-ui,sans-serif}
+.book-root[data-layout="classic"] .log-time{font:400 13px/1.45 system-ui,sans-serif;opacity:.85}
+.book-root[data-layout="classic"] .log-time::before{content:"- ";opacity:.8}
+.book-root[data-layout="classic"] .log-text{font-size:16px;line-height:1.72;word-break:normal;overflow-wrap:anywhere}
+.book-root[data-layout="classic"] .log-system{margin:0;padding:var(--spacing) 0 var(--spacing) calc(var(--avatar) + clamp(12px,2.4vw,20px));border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--muted);font:inherit;font-size:15px;line-height:1.72;overflow-wrap:anywhere}
+.book-root[data-layout="classic"] .log-row[data-editable="true"]:hover,.book-root[data-layout="classic"] .log-system[data-msg-id]:hover{background:color-mix(in srgb,var(--surface) 40%,transparent)}
+.book-root[data-layout="classic"] .book-cover{background:var(--paper);min-height:350px}
+.book-root[data-layout="classic"] .book-cover::before,.book-root[data-layout="classic"] .book-cover::after{display:none}
+.book-root[data-layout="classic"] .cover-kicker{letter-spacing:.12em;font-size:12px}
+.book-root[data-layout="classic"] .cover-author{white-space:pre-wrap;line-height:1.8;letter-spacing:.02em;font-size:15px}
+.book-root .log-centered{display:block;text-align:center;white-space:pre-wrap;font-family:var(--font);font-size:17px;line-height:1.8;padding:calc(var(--spacing)*1.7) 12px;margin:0;border-bottom:1px solid var(--line);color:var(--ink);overflow-wrap:anywhere}
+.book-root .log-centered[data-msg-id]{cursor:pointer}
+.book-root .log-centered[data-msg-id]:hover{background:color-mix(in srgb,var(--surface) 40%,transparent)}
+.book-root .log-centered.is-selected,.book-root .log-system.is-selected{outline:2px solid var(--accent);outline-offset:-2px}
+@media(max-width:600px){.book-root[data-layout="classic"] .log-name{font-size:14px}.book-root[data-layout="classic"] .log-text{font-size:15px}.book-root[data-layout="classic"] .log-system{font-size:14px}.book-root[data-layout="classic"] .log-time{font-size:12px}}
+@media print{.book-root .log-centered{break-inside:avoid}}
+
 </style>
 <style id="avatar-viewer-style">
 body.avatar-viewer-open{overflow:hidden}
@@ -102,7 +128,7 @@ body.avatar-viewer-open{overflow:hidden}
   <div class="project-identity"><span class="project-indicator"></span><span id="topProjectName">새 로그북</span><span class="autosave-label" id="saveStatus">로컬 프로젝트</span></div>
   <div class="top-actions">
     <button class="btn quiet" id="newProjectBtn">새 프로젝트</button>
-    <label class="btn quiet file-control" title="코코포리아 내보내기 JSON·HTML·ZIP">＋ 로그 불러오기<input id="sourceInput" type="file" accept=".zip,.json,.html,.htm" multiple></label>
+    <label class="btn quiet file-control" title="코코포리아 내보내기 JSON·HTML·ZIP">＋ 로그 불러오기<input id="sourceInput" type="file" multiple></label>
     <button class="btn quiet" id="backupBtn">백업</button>
     <label class="btn quiet file-control" title="LOGWEAVER JSON 백업">복원<input id="restoreInput" type="file" accept=".json"></label>
     <button class="btn primary" id="exportBtn">↗ 공유용 HTML</button>
@@ -128,12 +154,12 @@ body.avatar-viewer-open{overflow:hidden}
     <div class="side-panel" id="panel-design">
       <div class="pane-header"><h2>스타일 조정</h2><p>미리보기에 바로 반영됩니다.</p></div>
       <div class="field-group"><label for="fontSelect">글꼴</label><select id="fontSelect"><option value="serif">고전 명조</option><option value="sans">깔끔한 고딕</option><option value="rounded">부드러운 고딕</option></select></div>
-      <div class="field-group"><label for="layoutSelect">대사 디자인</label><select id="layoutSelect"><option value="classic">코코포리아형</option><option value="bubble">말풍선형</option><option value="minimal">미니멀형</option></select></div>
+      <div class="field-group"><label for="layoutSelect">대사 디자인</label><select id="layoutSelect"><option value="classic">코코포리아형 (구분선)</option><option value="bubble">말풍선형</option><option value="minimal">미니멀형</option></select></div>
       <div class="field-group"><label for="accentInput">강조 색상</label><div class="color-field"><input id="accentInput" type="color" value="#a37486"><span id="accentValue">#a37486</span></div></div>
       <div class="field-group"><label for="paperInput">배경 색상</label><div class="color-field"><input id="paperInput" type="color" value="#f4eee6"><span id="paperValue">#f4eee6</span></div></div>
       <div class="field-group"><label for="avatarInput">아이콘 크기 <span id="avatarValue">46px</span></label><input id="avatarInput" type="range" min="28" max="78" value="46"></div>
       <div class="field-group"><label for="spacingInput">대사 간격 <span id="spacingValue">19px</span></label><input id="spacingInput" type="range" min="7" max="32" value="19"></div>
-      <label class="check-row"><input id="timeToggle" type="checkbox"> 시간 표시</label>
+      <label class="check-row"><input id="timeToggle" type="checkbox"> 날짜 / 시간 표시</label>
       <label class="check-row"><input id="channelToggle" type="checkbox"> 대사 옆 채팅 탭 표시</label>
       <button id="resetDesignBtn" class="btn full ghost">프리셋 설정으로 되돌리기</button>
     </div>
@@ -141,7 +167,7 @@ body.avatar-viewer-open{overflow:hidden}
       <div class="pane-header"><h2>표지 꾸미기</h2><p>제목, 이미지, 자유 배치 장식을 추가해 보세요.</p></div>
       <div class="field-group"><label for="titleInput">로그북 제목</label><input id="titleInput" maxlength="120" placeholder="로그북 제목"></div>
       <div class="field-group"><label for="subtitleInput">부제</label><textarea id="subtitleInput" rows="2" placeholder="한 줄 소개"></textarea></div>
-      <div class="field-group"><label for="authorInput">크레딧</label><input id="authorInput" maxlength="180" placeholder="GM · PL 이름"></div>
+      <div class="field-group"><label for="authorInput">크레딧</label><textarea id="authorInput" rows="4" maxlength="250" placeholder="GM · PL 이름 (줄바꿈 가능)"></textarea></div>
       <div class="field-group"><label for="prefaceInput">시작 글 (선택)</label><textarea id="prefaceInput" rows="3" placeholder="로그북 소개글"></textarea></div>
       <div class="field-group"><label for="postfaceInput">마지막 글 (선택)</label><textarea id="postfaceInput" rows="3" placeholder="마치는 말"></textarea></div>
       <div class="field-group"><label>표지 이미지</label><label class="btn full ghost file-control">이미지 선택<input id="coverInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><button id="clearCoverBtn" class="btn full text-button">표지 이미지 제거</button></div>
@@ -188,13 +214,13 @@ body.avatar-viewer-open{overflow:hidden}
       <div class="canvas-label"><button id="expandLeft" class="btn tiny ghost" aria-label="왼쪽 패널 열기" hidden>☰</button><strong>LOG CANVAS</strong><span id="messageCount">아직 불러온 로그가 없습니다.</span></div>
       <div class="preview-tools"><input id="searchInput" type="search" placeholder="대사·캐릭터 검색" aria-label="대사 검색"><select id="previewChannel" aria-label="미리보기 채팅 필터"><option value="*">공개할 채팅 전체</option></select><button id="toggleCoverBtn" class="btn tiny ghost">표지 접기</button><button id="expandRight" class="btn tiny ghost" aria-label="오른쪽 패널 열기">▤</button></div>
     </div>
-    <div id="channelTabs" class="channel-tabs" aria-label="공개 채팅 필터"></div><div id="onboarding" class="onboarding"><div class="onboarding-icon">✦</div><h2>당신의 세션을, 하나의 작품으로.</h2><p>코코포리아에서 내보낸 JSON·ZIP·HTML을 올리면<br>대사와 캐릭터 이미지를 불러옵니다. JSON에는 스탠딩 이미지도 포함될 수 있습니다.</p><label class="btn primary big file-control">＋ 첫 로그 불러오기<input id="welcomeInput" type="file" accept=".zip,.json,.html,.htm" multiple></label><small>프로젝트는 이 브라우저에서 작업됩니다.</small></div>
+    <div id="channelTabs" class="channel-tabs" aria-label="공개 채팅 필터"></div><div id="onboarding" class="onboarding"><div class="onboarding-icon">✦</div><h2>당신의 세션을, 하나의 작품으로.</h2><p>코코포리아 JSON·ZIP·HTML을 선택하거나 이곳에 드래그하세요.<br>파일 이름이나 확장자가 달라도 실제 내용을 확인합니다.</p><label class="btn primary big file-control">＋ 첫 로그 불러오기<input id="welcomeInput" type="file" multiple></label><small>프로젝트는 이 브라우저에서 작업됩니다.</small></div>
     <div id="bookViewport" class="book-viewport" hidden><div id="bookMount"></div><div class="load-footer"><button id="loadMoreBtn" class="btn ghost" hidden>이어서 보기 ↓</button></div></div>
   </main>
   <aside class="inspector" id="inspector">
     <div class="inspector-title">MESSAGE INSPECTOR <button id="collapseRight" class="btn tiny ghost" aria-label="오른쪽 패널 접기">›</button></div>
     <div id="inspectorEmpty"><div class="hint-symbol">✳</div><h3>미리보기를 편집하세요</h3><p>대사를 클릭하면 수정하거나 숨길 수 있습니다. 표지 장식은 마우스나 손가락으로 움직일 수 있습니다.</p><div class="guide-steps"><span>01 · 파일 불러오기</span><span>02 · 프리셋 선택</span><span>03 · 실수한 대사 숨기기</span><span>04 · HTML 내보내기</span></div></div>
-    <div id="inspectorMessage" hidden><h3>대사 편집</h3><div id="editCharacter" class="edit-character"></div><label for="editMessageText">대사 내용</label><textarea id="editMessageText" rows="8"></textarea><div id="editMessageChannel" class="edit-detail"></div><button id="saveMessageBtn" class="btn primary full">수정 내용 저장</button><button id="hideMessageBtn" class="btn danger full">이 대사 숨기기</button><button id="addChapterBtn" class="btn ghost full">이 앞에 장면 제목 넣기</button><button id="removeChapterBtn" class="btn ghost full" hidden>이 장면 제목 삭제</button><button id="closeInspectorBtn" class="btn text-button full">선택 해제</button></div>
+    <div id="inspectorMessage" hidden><h3>대사 편집</h3><div id="editCharacter" class="edit-character"></div><label for="editMessageText">대사 내용</label><textarea id="editMessageText" rows="8"></textarea><label class="check-row"><input id="centerMessageToggle" type="checkbox"> 중앙 정렬 타이틀 / 연출 대사</label><div id="editMessageChannel" class="edit-detail"></div><button id="saveMessageBtn" class="btn primary full">수정 내용 저장</button><button id="hideMessageBtn" class="btn danger full">이 대사 숨기기</button><button id="addChapterBtn" class="btn ghost full">이 앞에 장면 제목 넣기</button><button id="removeChapterBtn" class="btn ghost full" hidden>이 장면 제목 삭제</button><button id="closeInspectorBtn" class="btn text-button full">선택 해제</button></div>
   </aside>
 </div>
 
