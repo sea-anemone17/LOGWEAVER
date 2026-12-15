@@ -27,7 +27,9 @@
     sans:'"Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif',
     rounded:'"Arial Rounded MT Bold", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif'
   };
-  const MAX_PREVIEW = 160;
+  const MAX_PREVIEW = 100;
+  let previewPage=0, searchTimer=0, renderFrame=0, revision=0;
+  let lastCover='',lastPreface='',lastRows='',lastEnd='',coverOwner=null,coverSource='',coverUrl='';
   const byId = id => document.getElementById(id);
   const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const safeColor = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : fallback;
@@ -246,7 +248,7 @@
     byId('channelList').querySelectorAll('[data-color-channel]').forEach(el => el.addEventListener('input', () => {
       const name=el.dataset.colorChannel;
       project.channelStyles[name]={mode:channelStyle(name).mode,color:el.value};
-      renderBook();markChanged();
+      scheduleBook();markChanged();
     }));
     byId('channelList').querySelectorAll('[data-swatch-channel]').forEach(el => el.addEventListener('click', () => {
       setChannelColor(el.dataset.swatchChannel,palette[el.dataset.swatchRole]);
@@ -274,20 +276,21 @@
   }
 
   function updateStats() {
-    const available = includedMessageList();
-    const hidden = project.messages.filter(m => m.hidden || autoHidden(m)).length;
-    studio?.sync();
+    const allowed=new Set(project.includedChannels),allChannels=new Set();
+    let available=0,hidden=0,empty=0;
+    for(const m of project.messages){allChannels.add(m.channel);const blank=emptyMessage(m);if(blank)empty++;if(m.hidden||(project.hideEmpty&&blank))hidden++;else if(allowed.has(m.channel))available++;}
+    studio?.sync({empty,channels:allChannels});
     byId('hiddenCount').textContent = number(hidden);
-    byId('exportMsgCount').textContent = number(available.length);
-    byId('exportChannelCount').textContent = number(project.includedChannels.filter(c => channels().some(ch => ch.name === c)).length);
+    byId('exportMsgCount').textContent = number(available);
+    byId('exportChannelCount').textContent = number(project.includedChannels.filter(c => allChannels.has(c)).length);
     byId('messageCount').textContent = project.messages.length ?
-      number(available.length) + '개 공개 예정 / ' + number(project.messages.length) + '개 원본' : '아직 불러온 로그가 없습니다.';
+      number(available) + '개 공개 예정 / ' + number(project.messages.length) + '개 원본' : '아직 불러온 로그가 없습니다.';
     byId('topProjectName').textContent = project.title || '제목 없음';
   }
 
   function coverHtml(editable) {
     const img = validImage(project.coverImage) ?
-      '<img class="cover-image" src="' + esc(project.coverImage) + '" alt="표지 배경">' : '';
+      '<img class="cover-image" src="' + esc(editable ? previewCoverUrl() : project.coverImage) + '" alt="표지 배경">' : '';
     const items = (project.coverObjects || []).map(o => {
       const x = clamp(Number(o.x) || 0, 0, 100);
       const y = clamp(Number(o.y) || 0, 0, 100);
@@ -308,15 +311,14 @@
   }
 
   function imageFor(msg) {
-    const src = project.images[msg.icon];
-    return validImage(src) ? src : '';
+    return project.images[msg.icon] || '';
   }
 
 
-  function thumbnailFor(id) { const crop=project.crops?.[id]; return validImage(crop)?crop:project.images[id]; }
+  function thumbnailFor(id) { return project.crops?.[id] || project.images[id] || ''; }
   function standingFor(iconId) {
     const src = project.standings && project.standings[String(iconId)];
-    return validImage(src) ? src : '';
+    return src || '';
   }
 
   function renderAvatarViewer() {
@@ -462,48 +464,109 @@
       '<h2 class="chapter-title">' + esc(text) + '</h2><div class="chapter-line"></div></div>';
   }
 
-  function renderBook() {
-    const hasMessages = project.messages.length > 0;
-    byId('onboarding').hidden = hasMessages;
-    byId('bookViewport').hidden = !hasMessages;
+  // Preview assets are small, cached Blob URLs. Original data is only used for export/viewer.
+  const previewCache=new Map(),previewQueue=[];
+  let previewOwner=null,activeDecodes=0;
+  function dataBlob(src){
+    const comma=src.indexOf(','),mime=src.slice(5,src.indexOf(';')),bin=atob(src.slice(comma+1));
+    const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    return new Blob([bytes],{type:mime});
+  }
+  function previewCoverUrl(){
+    if(coverOwner!==project||coverSource!==project.coverImage){
+      if(coverUrl)URL.revokeObjectURL(coverUrl);
+      coverOwner=project;coverSource=project.coverImage;coverUrl='';
+      if(coverSource)try{coverUrl=URL.createObjectURL(dataBlob(coverSource));}catch(e){}
+    }
+    return coverUrl;
+  }
+  function resetPreviewAssets(){
+    if(previewOwner===project)return;
+    for(const item of previewCache.values())if(item.url)URL.revokeObjectURL(item.url);
+    previewCache.clear();previewQueue.length=0;previewOwner=project;
+    previewCoverUrl();
+  }
+  function patchPreviewIcon(id,url){
+    for(const el of document.querySelectorAll('[data-avatar-id="'+id+'"],img[data-preview-icon="'+id+'"]')){
+      if(el.tagName==='IMG'){if(url)el.src=url;else el.removeAttribute('src');}
+      else el.style.backgroundImage=url?'url("'+url+'")':'';
+    }
+  }
+  function previewImageUrl(id){
+    resetPreviewAssets();const src=thumbnailFor(id);if(!src)return '';
+    let item=previewCache.get(id);
+    if(item&&item.src===src)return item.url||'';
+    if(item?.url)URL.revokeObjectURL(item.url);
+    item={id,src,owner:project,url:'',pending:true};previewCache.set(id,item);
+    previewQueue.push(item);pumpPreview();return '';
+  }
+  function pumpPreview(){
+    while(activeDecodes<2&&previewQueue.length){
+      const item=previewQueue.shift();
+      if(item.owner!==project||previewCache.get(item.id)!==item)continue;
+      activeDecodes++;
+      (async()=>{
+        let rawUrl='',image;
+        try{
+          const blob=dataBlob(item.src);
+          rawUrl=URL.createObjectURL(blob);
+          image=await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=rawUrl;});
+          if(item.owner!==project||previewCache.get(item.id)!==item)return;
+          const size=192,side=Math.min(image.naturalWidth,image.naturalHeight),canvas=document.createElement('canvas');
+          canvas.width=canvas.height=size;
+          canvas.getContext('2d').drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,size,size);
+          const result=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+          if(!result||item.owner!==project||previewCache.get(item.id)!==item)return;
+          item.url=URL.createObjectURL(result);patchPreviewIcon(item.id,item.url);
+        }catch(e){}finally{
+          if(rawUrl)URL.revokeObjectURL(rawUrl);if(image)image.src='';
+          item.pending=false;activeDecodes--;pumpPreview();
+        }
+      })();
+    }
+  }
+  function trimPreviewCache(){
+    if(previewCache.size<=256)return;
+    const keep=new Set([...document.querySelectorAll('#bookMount [data-avatar-id],#assetList img[data-preview-icon]')].map(e=>Number(e.dataset.avatarId??e.dataset.previewIcon)));
+    for(const [id,item] of previewCache){
+      if(previewCache.size<=256)break;
+      if(!keep.has(id)&&!item.pending){if(item.url)URL.revokeObjectURL(item.url);previewCache.delete(id);}
+    }
+  }
+  function scheduleBook(){if(!renderFrame)renderFrame=requestAnimationFrame(()=>{renderFrame=0;renderBook();});}
+  function renderBook(){
+    if(renderFrame){cancelAnimationFrame(renderFrame);renderFrame=0;}
+    resetPreviewAssets();
+    const hasMessages=project.messages.length>0,mount=byId('bookMount');
+    byId('onboarding').hidden=hasMessages;byId('bookViewport').hidden=!hasMessages;
+    byId('toggleCoverBtn').textContent=showCover?'표지 접기':'표지 펼치기';
     updateStats();
-    if (!hasMessages) return;
-    const filtered = previewMessageList();
-    const shown = filtered.slice(0, previewLimit);
-    const rows = shown.map(m =>
-      (project.chapters[m.id] ? chapterHtml(project.chapters[m.id]) : '') +
-      messageHtml(m, true, true)
-    ).join('');
-    // Reuse the large JSON image once per icon rather than repeating its Base64
-    // payload in every chat message's inline style.
-    const visibleIcons = new Set(shown.filter(m => imageFor(m)).map(m => m.icon));
-    const visibleIconStyles = [...visibleIcons].map(id =>
-      '.book-root .icon-' + id + '{background-image:url("' + thumbnailFor(id) + '")}'
-    ).join('\n');
-    const markup = '<style id="preview-icon-styles">' + visibleIconStyles + '</style>' +
-      '<div class="book-root" id="previewBook" data-layout="' + esc(project.layout) + '" style="' +
-      esc(cssVars()) + '">' + (showCover ? coverHtml(true) : '') +
-      (showCover && project.preface ? '<div class="book-preface">' + esc(project.preface) + '</div>' : '') +
-      '<div class="book-messages">' +
-      (rows || '<div class="book-empty">표시할 대사가 없습니다. 채팅 공개 범위나 검색어를 확인해 주세요.</div>') +
-      '</div>' + (filtered.length <= previewLimit && project.postface ?
-      '<div class="book-postface">' + esc(project.postface) + '</div>' : '') +
-      (filtered.length <= previewLimit ? '<div class="book-end">✦ FIN ✦</div>' : '') +
-      '</div>';
-    byId('bookMount').innerHTML = markup;
-    const more = byId('loadMoreBtn');
-    more.hidden = filtered.length <= previewLimit;
-    if (!more.hidden) more.textContent = '이어서 보기 — ' + number(filtered.length - previewLimit) + '개 남음 ↓';
-    byId('bookMount').querySelectorAll('[data-msg-id]').forEach(el => {
-      el.addEventListener('click', () => inspectMessage(Number(el.dataset.msgId)));
-    });
-    byId('bookMount').querySelectorAll('button.avatar-button[data-avatar-id]').forEach(btn => {
-      btn.addEventListener('click', event => {
-        event.stopPropagation();
-        openAvatarViewer(Number(btn.dataset.avatarId), btn);
-      });
-    });
-    initCoverDrag();
+    if(!hasMessages){mount.replaceChildren();lastCover=lastPreface=lastRows=lastEnd='';return;}
+    const filtered=previewMessageList(),pages=Math.max(1,Math.ceil(filtered.length/MAX_PREVIEW));
+    previewPage=Math.max(0,Math.min(previewPage,pages-1));
+    const shown=filtered.slice(previewPage*MAX_PREVIEW,(previewPage+1)*MAX_PREVIEW);
+    let root=byId('previewBook');
+    if(!root){
+      mount.innerHTML='<div class="book-root" id="previewBook"><div id="previewCover"></div><div id="previewPreface"></div><div class="book-messages" id="previewRows"></div><div id="previewEnd"></div></div>';
+      root=byId('previewBook');lastCover=lastPreface=lastRows=lastEnd='';
+    }
+    root.dataset.layout=project.layout;root.setAttribute('style',cssVars());
+    const cover=showCover&&previewPage===0?coverHtml(true):'';
+    if(cover!==lastCover){byId('previewCover').innerHTML=cover;lastCover=cover;initCoverDrag();}
+    const pre=showCover&&previewPage===0&&project.preface?'<div class="book-preface">'+esc(project.preface)+'</div>':'';
+    if(pre!==lastPreface){byId('previewPreface').innerHTML=pre;lastPreface=pre;}
+    const rows=shown.map(m=>(project.chapters[m.id]?chapterHtml(project.chapters[m.id]):'')+messageHtml(m,true,true)).join('')||'<div class="book-empty">표시할 대사가 없습니다. 채팅 공개 범위나 검색어를 확인해 주세요.</div>';
+    if(rows!==lastRows){byId('previewRows').innerHTML=rows;lastRows=rows;}
+    for(const el of byId('previewRows').querySelectorAll('[data-avatar-id]')){
+      const url=previewImageUrl(Number(el.dataset.avatarId));const bg=url?'url("'+url+'")':'';
+      if(el.style.backgroundImage!==bg)el.style.backgroundImage=bg;
+    }
+    const end=previewPage===pages-1?(project.postface?'<div class="book-postface">'+esc(project.postface)+'</div>':'')+'<div class="book-end">✦ FIN ✦</div>':'';
+    if(end!==lastEnd){byId('previewEnd').innerHTML=end;lastEnd=end;}
+    byId('loadMoreBtn').disabled=previewPage>=pages-1;
+    byId('prevPageBtn').disabled=previewPage===0;
+    byId('pageLabel').textContent=(previewPage+1)+' / '+pages+' · '+number(filtered.length)+'개';
+    trimPreviewCache();
   }
 
   function inspectMessage(id) {
@@ -512,7 +575,9 @@
     selectedMessageId = id;
     byId('inspectorEmpty').hidden = true;
     byId('inspectorMessage').hidden = false;
-    document.querySelector('.studio-layout').classList.remove('right-closed');
+    const layout=document.querySelector('.studio-layout');
+    if(matchMedia('(max-width: 1000px)').matches)layout.classList.add('left-closed');
+    layout.classList.remove('right-closed');
     byId('inspector').classList.add('is-open');
     byId('editCharacter').textContent = m.speaker || '시스템 메시지';
     byId('editCharacter').style.color = safeColor(m.color, project.accent);
@@ -531,10 +596,12 @@
     byId('inspectorEmpty').hidden = false;
     byId('inspectorMessage').hidden = true;
     byId('inspector').classList.remove('is-open');
+    document.querySelector('.studio-layout').classList.add('right-closed');
     byId('bookMount').querySelectorAll('[data-msg-id].is-selected').forEach(el => el.classList.remove('is-selected'));
   }
 
   function renderHidden() {
+    if(currentPanel!=='cleanup')return;
     const hidden = project.messages.filter(m => m.hidden || autoHidden(m));
     byId('hiddenList').innerHTML = hidden.length ? hidden.slice(0, 150).map(m =>
       '<div class="hidden-item"><strong>' + esc(m.speaker || '시스템') + ' · ' + esc(m.channel) +
@@ -801,7 +868,7 @@
       // Commit only after a successful parse: failed imports never destroy the existing project.
       closeAvatarViewer();project=next;
       project.includedChannels=channels().filter(ch=>!isPrivateChannel(ch.name)).map(ch=>ch.name);
-      selectedMessageId=null;selectedCoverId=null;previewChannel='*';previewLimit=MAX_PREVIEW;showCover=true;
+      selectedMessageId=null;selectedCoverId=null;previewChannel='*';previewLimit=MAX_PREVIEW;previewPage=0;showCover=true;
       byId('searchInput').value='';
       clearInspector();syncProjectInputs();syncDesignInputs();renderPresets();renderChannels();renderBook();renderHidden();
       markChanged();
@@ -892,17 +959,17 @@
     return p;
   }
 
-  function acceptBackup(raw) {
+  function acceptBackup(raw,save=true) {
     const restored = validateBackup(raw);
     closeAvatarViewer();
     project = restored;
     const existing = new Set(channels().map(x => x.name));
     project.includedChannels = project.includedChannels.filter(x => existing.has(x));
     selectedMessageId = null; selectedCoverId = null; previewChannel = '*';
-    previewLimit = MAX_PREVIEW; showCover = true;
+    previewLimit = MAX_PREVIEW; previewPage=0; showCover = true;
     byId('searchInput').value = '';
     clearInspector(); syncProjectInputs(); syncDesignInputs(); renderPresets();
-    renderChannels(); renderBook(); renderHidden(); markChanged();
+    renderChannels(); renderBook(); renderHidden(); if(save)markChanged();
   }
 
   async function restoreFile(file) {
@@ -1016,9 +1083,10 @@
       '.share-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 20px;background:#26212b;color:#f0dfeb;font-size:12px;position:sticky;top:0;z-index:3}' +
       '.share-toolbar button{background:#ac7898;border:0;border-radius:7px;padding:8px 13px;color:#261b27;cursor:pointer}' +
       '.share-search{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.share-search input,.share-search select{max-width:180px;padding:7px;background:#35313e;border:1px solid #676172;color:#fff}.share-entry[hidden]{display:none!important}.share-entry.active-hit{outline:2px solid #bd94d9;scroll-margin-top:115px}.share-entry mark{background:#ffe091;color:#231b13}@media print{.share-entry[hidden]{display:block!important}.share-entry.active-hit{outline:none}.share-entry mark{background:transparent;color:inherit}}' +
+      '.share-entry{content-visibility:auto;contain-intrinsic-size:auto 90px}@media print{.share-entry{content-visibility:visible;contain-intrinsic-size:none}}' +
       '.share-container{max-width:900px;margin:28px auto;box-shadow:0 18px 75px #0005}' +
       '@media(max-width:950px){.share-container{margin:0 auto}}@media print{body{background:#fff}.share-toolbar{display:none}.share-container{margin:0;box-shadow:none;max-width:none}}';
-    const content = rows.map(m => (project.chapters[m.id] ? chapterHtml(project.chapters[m.id]) : '') + '<section class="share-entry" data-channel="' + esc(m.channel) + '">' + messageHtml(m,false,true) + '</section>').join('');
+    const content = rows.map(m => '<section class="share-entry" data-channel="' + esc(m.channel) + '">' + (project.chapters[m.id] ? chapterHtml(project.chapters[m.id]) : '') + messageHtml(m,false,true) + '</section>').join('');
     const html = '<!doctype html><html lang="ko"><head><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>' + esc(project.title || 'LOGWEAVER') + '</title><style>' + bookCss + '\n' +
@@ -1039,10 +1107,10 @@
   }
 
   function markChanged() {
+    revision++;
     byId('saveStatus').textContent = '저장 대기 중…';
-    updateStats();
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => saveProject(), 1100);
+    saveTimer = setTimeout(() => saveProject(), 1800);
   }
 
   function openDatabase() {
@@ -1057,34 +1125,45 @@
     });
   }
 
+  let savedAssets=null;
+  function assetSnapshot(p){return {images:[...p.images],standings:{...p.standings},crops:{...p.crops},coverImage:p.coverImage};}
+  function equalRecord(a,b){const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>a[k]===b[k]);}
+  function sameAssets(a,b){return !!a&&a.coverImage===b.coverImage&&equalRecord(a.images,b.images)&&equalRecord(a.standings,b.standings)&&equalRecord(a.crops,b.crops);}
   async function saveProject() {
     if (saveBusy) { clearTimeout(saveTimer); saveTimer = setTimeout(saveProject, 900); return; }
     if (!dbHandle) { byId('saveStatus').textContent = 'JSON 백업 권장'; return; }
     saveBusy = true;
+    const version=revision, assets=assetSnapshot(project), writeAssets=!sameAssets(savedAssets,assets);
+    const {images,standings,crops,coverImage,...meta}=project;
     try {
       await new Promise((resolve,reject) => {
         const tx = dbHandle.transaction('projects','readwrite');
-        tx.objectStore('projects').put(project,'current');
-        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+        const store=tx.objectStore('projects');
+        if(writeAssets)store.put(assets,'assets-v1');
+        store.put({...meta,assetStorage:1},'current');
+        tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error);
       });
-      byId('saveStatus').textContent = '✓ 자동 저장됨';
+      savedAssets=assets;
+      if(version===revision)byId('saveStatus').textContent = '✓ 자동 저장됨';
     } catch(e) {
       byId('saveStatus').textContent = '저장 실패 · JSON 백업 권장';
       console.warn('Save error', e);
-    } finally { saveBusy = false; }
+    } finally { saveBusy = false;if(version!==revision){clearTimeout(saveTimer);saveTimer=setTimeout(saveProject,1800);} }
   }
 
   async function initStorage() {
     try {
       dbHandle = await openDatabase();
+      const initial=project,initialRevision=revision;
       const raw = await new Promise((resolve,reject) => {
-        const tx = dbHandle.transaction('projects','readonly');
-        const req = tx.objectStore('projects').get('current');
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        const tx=dbHandle.transaction('projects','readonly'),store=tx.objectStore('projects');
+        const req=store.get('current'),assets=store.get('assets-v1');
+        tx.oncomplete=()=>{const p=req.result;if(p?.assetStorage===1){if(!assets.result)return reject(new Error('저장된 이미지 데이터 누락'));savedAssets=assets.result;resolve({...p,...assets.result});}else resolve(p);};
+        tx.onerror=tx.onabort=()=>reject(tx.error);
       });
-      if (raw && Array.isArray(raw.messages) && raw.messages.length) {
-        acceptBackup(raw);
+      if(project!==initial||revision!==initialRevision||importBusy)return;
+      if (raw && Array.isArray(raw.messages)) {
+        acceptBackup(raw,false);
         byId('saveStatus').textContent = '✓ 이전 작업 복원됨';
         toast('이전 작업을 이어서 불러왔습니다.');
       } else byId('saveStatus').textContent = '로컬 자동 저장 준비됨';
@@ -1112,7 +1191,7 @@
     const btn=byId('docxExportBtn');btn.disabled=true;
     const snapshot=project, title=snapshot.title||'LOGWEAVER';
     // Freeze the public rows, images, and design while preparing the document.
-    const p=JSON.parse(JSON.stringify(snapshot)), frozenRows=rows.map(m=>({...m}));
+    const p={...snapshot,images:[...snapshot.images],crops:{...snapshot.crops},chapters:{...snapshot.chapters},coverObjects:snapshot.coverObjects.map(o=>({...o}))}, frozenRows=rows.map(m=>({...m}));
     try{
       const {blob,failed}=await logDocsDocx(p,frozenRows,{esc,safeColor,validImage,thumbnailFor:id=>p.crops[id]||p.images[id]},window.JSZip);
       const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=title+'_logbook.docx';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
@@ -1121,9 +1200,9 @@
   }
   function wireEvents() {
     studio=installStudio({project:()=>project,panel:()=>currentPanel,channel:()=>previewChannel,esc,validImage,standingFor,thumbnailFor,emptyMessage,toast,openAvatarViewer,
-      deleteEmpty:deleteEmptyMessages,docsExport:exportDocsHtml,docxExport:exportDocx,
+      deleteEmpty:deleteEmptyMessages,docsExport:exportDocsHtml,docxExport:exportDocx,previewImageUrl,
       changed:()=>{renderBook();renderHidden();markChanged();},
-      setChannel:c=>{previewChannel=c;byId('previewChannel').value=c;previewLimit=MAX_PREVIEW;renderBook();}
+      setChannel:c=>{previewChannel=c;byId('previewChannel').value=c;previewLimit=MAX_PREVIEW;previewPage=0;renderBook();}
     });
     wireAvatarViewer();
     document.querySelectorAll('[data-panel]').forEach(btn =>
@@ -1143,7 +1222,7 @@
       if (!confirm('현재 작업을 새 프로젝트로 바꾸시겠습니까? 먼저 JSON 백업을 권장합니다.')) return;
       closeAvatarViewer();
       project = freshProject(); selectedMessageId = null; selectedCoverId = null;
-      previewLimit = MAX_PREVIEW; previewChannel = '*';
+      previewLimit = MAX_PREVIEW; previewPage=0; previewChannel = '*';
       clearInspector(); syncDesignInputs(); syncProjectInputs(); renderPresets();
       renderChannels(); renderBook(); markChanged();
       toast('새 프로젝트를 시작했습니다.');
@@ -1153,15 +1232,15 @@
     byId('resetDesignBtn').addEventListener('click', () => applyPreset(project.preset));
     byId('fontSelect').addEventListener('change', e => {project.font=e.target.value;renderBook();markChanged();});
     byId('layoutSelect').addEventListener('change', e => {project.layout=e.target.value;renderBook();markChanged();});
-    byId('accentInput').addEventListener('input', e => {project.accent=e.target.value;byId('accentValue').textContent=e.target.value;renderBook();markChanged();});
-    byId('paperInput').addEventListener('input', e => {project.paper=e.target.value;byId('paperValue').textContent=e.target.value;renderBook();markChanged();});
-    byId('avatarInput').addEventListener('input', e => {project.avatar=Number(e.target.value);byId('avatarValue').textContent=e.target.value+'px';renderBook();markChanged();});
-    byId('spacingInput').addEventListener('input', e => {project.spacing=Number(e.target.value);byId('spacingValue').textContent=e.target.value+'px';renderBook();markChanged();});
+    byId('accentInput').addEventListener('input', e => {project.accent=e.target.value;byId('accentValue').textContent=e.target.value;scheduleBook();markChanged();});
+    byId('paperInput').addEventListener('input', e => {project.paper=e.target.value;byId('paperValue').textContent=e.target.value;scheduleBook();markChanged();});
+    byId('avatarInput').addEventListener('input', e => {project.avatar=Number(e.target.value);byId('avatarValue').textContent=e.target.value+'px';scheduleBook();markChanged();});
+    byId('spacingInput').addEventListener('input', e => {project.spacing=Number(e.target.value);byId('spacingValue').textContent=e.target.value+'px';scheduleBook();markChanged();});
     byId('timeToggle').addEventListener('change', e => {project.showTime=e.target.checked;renderBook();markChanged();});
     byId('channelToggle').addEventListener('change', e => {project.showChannel=e.target.checked;renderBook();markChanged();});
     const liveFields = {titleInput:'title',subtitleInput:'subtitle',authorInput:'author',prefaceInput:'preface',postfaceInput:'postface'};
     Object.entries(liveFields).forEach(([id,key]) => byId(id).addEventListener('input', e => {
-      project[key] = e.target.value; renderBook(); markChanged();
+      project[key] = e.target.value; scheduleBook(); markChanged();
     }));
     byId('coverInput').addEventListener('change', e => {
       const file = e.target.files[0];
@@ -1182,11 +1261,11 @@
     byId('addDecoBtn').addEventListener('click', () => createCoverObject('✦'));
     byId('objectText').addEventListener('input', e => {
       const o=project.coverObjects.find(x=>x.id===selectedCoverId);
-      if(o){o.text=e.target.value;renderBook();markChanged();}
+      if(o){o.text=e.target.value;scheduleBook();markChanged();}
     });
     byId('objectSize').addEventListener('input', e => {
       const o=project.coverObjects.find(x=>x.id===selectedCoverId);
-      if(o){o.size=Number(e.target.value);renderBook();markChanged();}
+      if(o){o.size=Number(e.target.value);scheduleBook();markChanged();}
     });
     byId('removeObjectBtn').addEventListener('click', () => {
       project.coverObjects=project.coverObjects.filter(x=>x.id!==selectedCoverId);
@@ -1201,9 +1280,16 @@
       project.includedChannels=channels().map(ch=>ch.name);
       renderChannels();renderBook();markChanged();
     });
-    byId('searchInput').addEventListener('input', () => {previewLimit=MAX_PREVIEW;renderBook();});
-    byId('previewChannel').addEventListener('change', e => {previewChannel=e.target.value;previewLimit=MAX_PREVIEW;renderBook();});
-    byId('loadMoreBtn').addEventListener('click', () => {previewLimit+=MAX_PREVIEW;renderBook();});
+    byId('searchInput').addEventListener('input', () => {clearTimeout(searchTimer);searchTimer=setTimeout(()=>{previewPage=0;renderBook();},160);});
+    byId('previewChannel').addEventListener('change', e => {previewChannel=e.target.value;previewLimit=MAX_PREVIEW;previewPage=0;renderBook();});
+    const goPage=delta=>{previewPage+=delta;renderBook();byId('bookViewport').scrollIntoView({block:'start'});};
+    byId('loadMoreBtn').addEventListener('click',()=>goPage(1));
+    byId('prevPageBtn').addEventListener('click',()=>goPage(-1));
+    byId('bookMount').addEventListener('click',e=>{
+      const avatar=e.target.closest('button[data-avatar-id]');
+      if(avatar){openAvatarViewer(Number(avatar.dataset.avatarId),avatar);return;}
+      const row=e.target.closest('[data-msg-id]');if(row)inspectMessage(Number(row.dataset.msgId));
+    });
     byId('toggleCoverBtn').addEventListener('click', () => {
       showCover=!showCover;byId('toggleCoverBtn').textContent=showCover?'표지 접기':'표지 펼치기';renderBook();
     });

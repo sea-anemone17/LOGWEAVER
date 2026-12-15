@@ -1,19 +1,19 @@
 /* Studio extension: loaded before app.js; state and operations are supplied by the editor. */
 function installStudio(api){
   const $=id=>document.getElementById(id), esc=api.esc;
-  let owner=null, selected=new Set(), base=-1, ticket=0, cropBounds=null;
+  let owner=null, selected=new Set(), base=-1, ticket=0, cropBounds=null, assetPage=0, assetIndex=null, assetMessages=null, assetSignature='', drawFrame=0, decodedSrc='', decodedImage=null, decodedPromise=null, applying=false;
   const p=()=>api.project(), valid=api.validImage;
   const standing=id=>api.standingFor(id), source=id=>standing(id)||p().images[id];
   const thumb=id=>api.thumbnailFor(id);
   const load=src=>new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=src;});
   function assets(){
-    const names=new Map();
-    for(const m of p().messages)if(valid(p().images[m.icon])){
-      if(!names.has(m.icon))names.set(m.icon,new Set());
-      names.get(m.icon).add(m.speaker||'시스템');
+    if(assetMessages!==p().messages||!assetIndex){
+      assetMessages=p().messages;const names=new Map();
+      for(const m of p().messages)if(p().images[m.icon]){if(!names.has(m.icon))names.set(m.icon,new Set());names.get(m.icon).add(m.speaker||'시스템');}
+      assetIndex=[...names].map(([id,n])=>({id,name:[...n].join(' / ')}));
     }
     const q=$('assetSearch').value.trim().toLowerCase();
-    return [...names].map(([id,n])=>({id,name:[...n].join(' / ')})).filter(a=>a.name.toLowerCase().includes(q));
+    return assetIndex.filter(a=>a.name.toLowerCase().includes(q));
   }
   function settings(){return {x:+$('cropX').value,y:+$('cropY').value,z:+$('cropZoom').value};}
   function restoreSettings(){
@@ -24,10 +24,12 @@ function installStudio(api){
     const w=i.naturalWidth,h=i.naturalHeight,s=Math.min(w,h)/v.z;
     return {x:Math.max(0,Math.min(w-s,w*v.x/100-s/2)),y:Math.max(0,Math.min(h-s,h*v.y/100-s/2)),s};
   }
-  async function draw(){
-    const t=++ticket,v=settings();
+  function draw(){if(!drawFrame)drawFrame=requestAnimationFrame(()=>{drawFrame=0;paint();});}
+  async function paint(){
+    const t=++ticket,v=settings(),src=source(base);
     try{
-      const i=await load(source(base));if(t!==ticket)return;
+      if(decodedSrc!==src){decodedSrc=src;decodedImage=null;decodedPromise=load(src);}
+      const i=decodedImage||await decodedPromise;if(t!==ticket||decodedSrc!==src)return;decodedImage=i;
       const c=$('cropSource'),ctx=c.getContext('2d'),pv=$('cropPreview'),pc=pv.getContext('2d'),r=rect(i,v);
       const scale=Math.min(c.width/i.naturalWidth,c.height/i.naturalHeight),w=i.naturalWidth*scale,h=i.naturalHeight*scale,x=(c.width-w)/2,y=(c.height-h)/2;
       cropBounds={x,y,w,h};ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(i,x,y,w,h);
@@ -37,17 +39,31 @@ function installStudio(api){
       pc.clearRect(0,0,pv.width,pv.height);pc.drawImage(i,r.x,r.y,r.s,r.s,0,0,pv.width,pv.height);
     }catch(e){if(t===ticket)for(const id of ['cropSource','cropPreview']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height);}}
   }
-  function renderAssets(){
-    if(owner!==p()){owner=p();selected=new Set();base=-1;$('assetSearch').value='';}
-    const rows=assets();if(base<0&&rows.length){base=rows[0].id;selected.add(base);restoreSettings();}
-    $('assetList').innerHTML=rows.map(a=>'<div class="asset-item '+(a.id===base?'active':'')+'"><input type="checkbox" data-asset-check="'+a.id+'" '+(selected.has(a.id)?'checked':'')+' aria-label="'+esc(a.name)+' 선택"><button type="button" data-asset-base="'+a.id+'"><img alt="" src="'+thumb(a.id)+'"><span>'+esc(a.name)+'<small>#'+a.id+(standing(a.id)?' · 스탠딩':'')+'</small></span></button></div>').join('')||'<p>이미지가 없습니다.</p>';
-    $('assetCount').textContent=selected.size+'개 선택';$('cropControls').hidden=base<0;
-    $('applyCrop').disabled=!selected.size;$('resetCrop').disabled=!selected.size;
-    if(base>=0)draw();
+  function renderAssets(force=false){
+    if(owner!==p()){owner=p();selected=new Set();base=-1;assetPage=0;assetIndex=null;assetSignature='';decodedSrc='';decodedImage=null;decodedPromise=null;ticket++;$('assetSearch').value='';}
+    const rows=assets(),pages=Math.max(1,Math.ceil(rows.length/40));
+    assetPage=Math.max(0,Math.min(assetPage,pages-1));
+    if(base<0&&rows.length){base=rows[0].id;selected.add(base);restoreSettings();}
+    const shown=rows.slice(assetPage*40,(assetPage+1)*40);
+    const sig=JSON.stringify([shown.map(a=>[a.id,a.name,selected.has(a.id),!!standing(a.id),!!p().crops[a.id]]),base,assetPage]);
+    if(force||sig!==assetSignature){
+      assetSignature=sig;
+      $('assetList').innerHTML=shown.map(a=>{
+        const url=api.previewImageUrl(a.id);
+        return '<div class="asset-item '+(a.id===base?'active':'')+'"><input type="checkbox" data-asset-check="'+a.id+'" '+(selected.has(a.id)?'checked':'')+' aria-label="'+esc(a.name)+' 선택"><button type="button" data-asset-base="'+a.id+'"><img alt="" loading="lazy" data-preview-icon="'+a.id+'" '+(url?'src="'+url+'"':'')+'><span>'+esc(a.name)+'<small>#'+a.id+(standing(a.id)?' · 스탠딩':'')+'</small></span></button></div>';
+      }).join('')||'<p class="help-text">이미지가 없습니다.</p>';
+    }else for(const img of $('assetList').querySelectorAll('img[data-preview-icon]')){const url=api.previewImageUrl(Number(img.dataset.previewIcon));if(url&&img.getAttribute('src')!==url)img.src=url;}
+    $('assetCount').textContent=selected.size+'개 선택 · '+rows.length+'개 이미지';
+    $('assetPageLabel').textContent=(assetPage+1)+' / '+pages;
+    $('assetPrev').disabled=assetPage===0;$('assetNext').disabled=assetPage>=pages-1;
+    $('cropControls').hidden=base<0;
+    $('applyCrop').disabled=applying||!selected.size;$('resetCrop').disabled=applying||!selected.size;
+    if(base>=0&&(force||decodedSrc!==source(base)))draw();
   }
   async function apply(){
+    if(applying)return;applying=true;
     const target=p(),v=settings(),ids=[...selected];$('applyCrop').disabled=true;let done=0,failed=0;
-    for(const id of ids){
+    try{for(const id of ids){
       const src=source(id);
       try{const i=await load(src);if(p()!==target)return;if(src!==source(id)){failed++;continue;}
         const r=rect(i,v),c=document.createElement('canvas');c.width=c.height=256;c.getContext('2d').drawImage(i,r.x,r.y,r.s,r.s,0,0,256,256);
@@ -55,26 +71,28 @@ function installStudio(api){
       }catch(e){failed++;}
     }
     if(p()===target){api.changed();api.toast(done+'개 크롭 적용'+(failed?' · '+failed+'개 실패':''));}
+    }finally{applying=false;renderAssets(true);}
   }
-  function renderTabs(){
-    const el=$('channelTabs'),current=api.channel(),items=['*',...p().includedChannels.filter(c=>p().messages.some(m=>m.channel===c))];
+  function renderTabs(channels){
+    const el=$('channelTabs'),current=api.channel(),items=['*',...p().includedChannels.filter(c=>channels.has(c))];
     const sig=JSON.stringify([items,current]);if(el.dataset.sig===sig)return;el.dataset.sig=sig;
     el.innerHTML=items.map(c=>'<button type="button" data-tab="'+esc(c)+'" aria-pressed="'+(current===c)+'">'+esc(c==='*'?'전체':c)+'</button>').join('');
   }
-  function sync(){
-    $('emptyToggle').checked=p().hideEmpty;$('emptyCount').textContent=p().messages.filter(api.emptyMessage).length+'개 빈 대사';
-    renderTabs();if(api.panel()==='images')renderAssets();
+  function sync(stats){
+    $('emptyToggle').checked=p().hideEmpty;$('emptyCount').textContent=stats.empty+'개 빈 대사';
+    renderTabs(stats.channels);if(api.panel()==='images'&&!document.querySelector('.studio-layout').classList.contains('left-closed'))renderAssets();
   }
   $('emptyToggle').addEventListener('change',e=>{p().hideEmpty=e.target.checked;api.changed();});
   $('deleteEmpty').addEventListener('click',api.deleteEmpty);
   $('docsExportBtn').addEventListener('click',api.docsExport);
   $('docxExportBtn').addEventListener('click',api.docxExport);
   $('channelTabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)api.setChannel(b.dataset.tab);});
-  $('assetSearch').addEventListener('input',renderAssets);
+  let assetSearchTimer=0;$('assetSearch').addEventListener('input',()=>{clearTimeout(assetSearchTimer);assetSearchTimer=setTimeout(()=>{assetPage=0;renderAssets();},120);});
+  $('assetPrev').addEventListener('click',()=>{assetPage--;renderAssets();});$('assetNext').addEventListener('click',()=>{assetPage++;renderAssets();});
   $('selectAssets').addEventListener('click',()=>{assets().forEach(a=>selected.add(a.id));renderAssets();});
   $('clearAssets').addEventListener('click',()=>{selected.clear();renderAssets();});
   $('assetList').addEventListener('change',e=>{if(e.target.dataset.assetCheck===undefined)return;const id=+e.target.dataset.assetCheck;if(e.target.checked)selected.add(id);else selected.delete(id);renderAssets();});
-  $('assetList').addEventListener('click',e=>{const b=e.target.closest('[data-asset-base]');if(b){base=+b.dataset.assetBase;restoreSettings();renderAssets();}});
+  $('assetList').addEventListener('click',e=>{const b=e.target.closest('[data-asset-base]');if(b){base=+b.dataset.assetBase;restoreSettings();renderAssets(true);}});
   for(const id of ['cropX','cropY','cropZoom'])$(id).addEventListener('input',draw);
   $('applyCrop').addEventListener('click',apply);
   $('resetCrop').addEventListener('click',()=>{selected.forEach(id=>{delete p().crops[id];delete p().cropSettings[id];});restoreSettings();api.changed();});
@@ -106,20 +124,27 @@ function installStudio(api){
     handle.addEventListener('pointermove',e=>{if(handle.hasPointerCapture(e.pointerId))setWidth(width+(e.clientX-start)*(side==='left'?1:-1));});
     handle.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();setWidth(dock.getBoundingClientRect().width+(e.key==='ArrowRight'?16:-16)*(side==='left'?1:-1));}});
   }
-  $('collapseLeft').addEventListener('click',()=>{layout.classList.add('left-closed');$('expandLeft').hidden=false;});
-  $('expandLeft').addEventListener('click',()=>{layout.classList.remove('left-closed');$('expandLeft').hidden=true;});
-  $('collapseRight').addEventListener('click',()=>{layout.classList.add('right-closed');$('inspector').classList.remove('is-open');});
-  $('expandRight').addEventListener('click',()=>{layout.classList.remove('right-closed');$('inspector').classList.add('is-open');});
-  return {sync,renderAssets};
+  const narrow=matchMedia('(max-width: 1000px)');
+  const setLeft=open=>{layout.classList.toggle('left-closed',!open);$('expandLeft').setAttribute('aria-expanded',String(open));if(open&&api.panel()==='images')renderAssets(true);};
+  const setRight=open=>{layout.classList.toggle('right-closed',!open);$('inspector').classList.toggle('is-open',open);};
+  function adapt(){setLeft(!narrow.matches);setRight(false);}
+  adapt();narrow.addEventListener('change',adapt);
+  $('collapseLeft').addEventListener('click',()=>setLeft(false));
+  $('expandLeft').addEventListener('click',()=>{const open=layout.classList.contains('left-closed');if(open&&narrow.matches)setRight(false);setLeft(open);});
+  $('collapseRight').addEventListener('click',()=>setRight(false));
+  $('expandRight').addEventListener('click',()=>{const open=layout.classList.contains('right-closed');if(open&&narrow.matches)setLeft(false);setRight(open);});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('avatarViewer').hidden)return;if(e.key==='Escape'&&narrow.matches){setLeft(false);setRight(false);}});
+  return {sync,renderAssets:()=>renderAssets(true)};
+
 }
 function logShareSearch(){
   const entries=[...document.querySelectorAll('.share-entry')],q=document.getElementById('shareSearch'),ch=document.getElementById('shareChannel'),only=document.getElementById('shareOnly'),count=document.getElementById('shareCount');
-  let hits=[],index=0;
-  function activate(scroll){entries.forEach(e=>e.classList.remove('active-hit'));if(hits.length){hits[index].classList.add('active-hit');if(scroll)hits[index].scrollIntoView({block:'center'});}count.textContent=hits.length?(index+1)+' / '+hits.length:'0 / 0';}
+  let hits=[],index=0,active=null,searchTimer=0;
+  function activate(scroll){if(active)active.classList.remove('active-hit');active=null;if(hits.length){active=hits[index];active.classList.add('active-hit');if(scroll)hits[index].scrollIntoView({block:'center'});}count.textContent=hits.length?(index+1)+' / '+hits.length:'0 / 0';}
   function update(){
     const term=q.value.trim().toLowerCase();hits=[];index=0;
     for(const entry of entries){
-      entry.querySelectorAll('mark').forEach(m=>m.replaceWith(document.createTextNode(m.textContent)));entry.normalize();
+      const marks=entry.querySelectorAll('mark');if(marks.length){marks.forEach(m=>m.replaceWith(document.createTextNode(m.textContent)));entry.normalize();}
       const allowed=!ch.value||entry.dataset.channel===ch.value;
       const nodes=[...entry.querySelectorAll('.log-name,.log-text,.log-system')];let match=false;
       if(term&&allowed)for(const node of nodes){
@@ -130,7 +155,8 @@ function logShareSearch(){
     }
     activate(false);
   }
-  [q,ch,only].forEach(e=>e.addEventListener(e===q?'input':'change',update));
+  q.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(update,180);});
+  [ch,only].forEach(e=>e.addEventListener('change',()=>{clearTimeout(searchTimer);update();}));
   for(const [id,delta] of [['sharePrev',-1],['shareNext',1]])document.getElementById(id).addEventListener('click',()=>{if(hits.length){index=(index+delta+hits.length)%hits.length;activate(true);}});
   q.addEventListener('keydown',e=>{if(e.key==='Enter'&&hits.length){e.preventDefault();index=(index+(e.shiftKey?-1:1)+hits.length)%hits.length;activate(true);}});
   update();
