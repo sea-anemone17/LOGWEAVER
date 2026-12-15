@@ -42,12 +42,12 @@
       preset:'classic', paper:PRESETS[0].paper, accent:PRESETS[0].accent, 
       ink:PRESETS[0].ink, muted:PRESETS[0].muted, surface:PRESETS[0].surface, line:PRESETS[0].line,
       font:'serif', layout:'classic', avatar:46, spacing:19,
-      showTime:false, showChannel:false,
+      showTime:false, showChannel:false, hideEmpty:true, crops:{}, cropSettings:{},
       messages:[], images:[], standings:{}, includedChannels:[], channelStyles:{}, channelRoles:{}, chapters:{}, coverObjects:[]
     };
   }
 
-  let project = freshProject();
+  let project = freshProject(), studio;
   let currentPanel = 'templates', previewChannel = '*', previewLimit = MAX_PREVIEW;
   let selectedMessageId = null, selectedCoverId = null, showCover = true;
   let saveTimer = null, toastTimer = null, dbHandle = null, saveBusy = false;
@@ -70,6 +70,7 @@
       el.classList.toggle('active', el.id === 'panel-' + panel);
     });
     if (panel === 'cleanup') renderHidden();
+    if (panel === 'images') studio?.renderAssets();
     if (panel === 'publish') updateStats();
   }
 
@@ -151,9 +152,11 @@
     return [...counts].map(([name, count]) => ({name, count}));
   }
 
+  function emptyMessage(m) { return !m.system && !project.chapters[m.id] && !String(m.text ?? '').trim(); }
+  function autoHidden(m) { return project.hideEmpty && emptyMessage(m); }
   function includedMessageList() {
     const allowed = new Set(project.includedChannels);
-    return project.messages.filter(m => allowed.has(m.channel) && !m.hidden);
+    return project.messages.filter(m => allowed.has(m.channel) && !m.hidden && !autoHidden(m));
   }
 
   function previewMessageList() {
@@ -268,7 +271,8 @@
 
   function updateStats() {
     const available = includedMessageList();
-    const hidden = project.messages.filter(m => m.hidden).length;
+    const hidden = project.messages.filter(m => m.hidden || autoHidden(m)).length;
+    studio?.sync();
     byId('hiddenCount').textContent = number(hidden);
     byId('exportMsgCount').textContent = number(available.length);
     byId('exportChannelCount').textContent = number(project.includedChannels.filter(c => channels().some(ch => ch.name === c)).length);
@@ -305,6 +309,7 @@
   }
 
 
+  function thumbnailFor(id) { const crop=project.crops?.[id]; return validImage(crop)?crop:project.images[id]; }
   function standingFor(iconId) {
     const src = project.standings && project.standings[String(iconId)];
     return validImage(src) ? src : '';
@@ -382,7 +387,7 @@
     byId('avatarRemoveStandingBtn').addEventListener('click', () => {
       if (activeAvatarId < 0 || !standingFor(activeAvatarId)) return;
       if (!confirm('이 아이콘에 연결된 스탠딩 이미지를 제거하시겠습니까?')) return;
-      delete project.standings[String(activeAvatarId)];
+      delete project.standings[String(activeAvatarId)]; delete project.crops[activeAvatarId]; delete project.cropSettings[activeAvatarId]; renderBook();
       viewerUseStanding = false; renderAvatarViewer(); markChanged();
       toast('등록된 스탠딩을 삭제했습니다.');
     });
@@ -400,7 +405,7 @@
         if (project !== targetProject || !validImage(reader.result)) {
           return toast('이미지를 등록할 수 없습니다. 현재 프로젝트를 확인해 주세요.');
         }
-        project.standings[String(targetIcon)] = reader.result;
+        project.standings[String(targetIcon)] = reader.result; delete project.crops[targetIcon]; delete project.cropSettings[targetIcon]; renderBook();
         if (activeAvatarId === targetIcon && !byId('avatarViewer').hidden) {
           viewerUseStanding = true; renderAvatarViewer();
         }
@@ -457,7 +462,7 @@
     // payload in every chat message's inline style.
     const visibleIcons = new Set(shown.filter(m => imageFor(m)).map(m => m.icon));
     const visibleIconStyles = [...visibleIcons].map(id =>
-      '.book-root .icon-' + id + '{background-image:url("' + project.images[id] + '")}'
+      '.book-root .icon-' + id + '{background-image:url("' + thumbnailFor(id) + '")}'
     ).join('\n');
     const markup = '<style id="preview-icon-styles">' + visibleIconStyles + '</style>' +
       '<div class="book-root" id="previewBook" data-layout="' + esc(project.layout) + '" style="' +
@@ -491,6 +496,7 @@
     selectedMessageId = id;
     byId('inspectorEmpty').hidden = true;
     byId('inspectorMessage').hidden = false;
+    document.querySelector('.studio-layout').classList.remove('right-closed');
     byId('inspector').classList.add('is-open');
     byId('editCharacter').textContent = m.speaker || '시스템 메시지';
     byId('editCharacter').style.color = safeColor(m.color, project.accent);
@@ -512,16 +518,17 @@
   }
 
   function renderHidden() {
-    const hidden = project.messages.filter(m => m.hidden);
+    const hidden = project.messages.filter(m => m.hidden || autoHidden(m));
     byId('hiddenList').innerHTML = hidden.length ? hidden.slice(0, 150).map(m =>
       '<div class="hidden-item"><strong>' + esc(m.speaker || '시스템') + ' · ' + esc(m.channel) +
-      '</strong><p>' + esc(m.text.slice(0, 110)) + '</p>' +
+      '</strong><p>' + esc(m.text.slice(0, 110) || '(빈 대사)') + '</p>' +
       '<button class="btn ghost" data-restore-id="' + m.id + '">↶ 다시 표시</button></div>'
     ).join('') + (hidden.length > 150 ? '<p class="help-text">최근 150개만 표시 중입니다.</p>' : '') :
       '<p class="help-text">아직 숨긴 대사가 없습니다.</p>';
     byId('hiddenList').querySelectorAll('button').forEach(btn =>
       btn.addEventListener('click', () => {
         const msg = project.messages.find(x => x.id === Number(btn.dataset.restoreId));
+        if (msg && autoHidden(msg)) { inspectMessage(msg.id); toast('내용을 입력하면 다시 표시됩니다.'); return; }
         if (msg) { msg.hidden = false; markChanged(); renderHidden(); renderBook(); toast('대사를 복원했습니다.'); }
       })
     );
@@ -796,6 +803,15 @@
     if (!raw || !Array.isArray(raw.messages) || !Array.isArray(raw.images)) throw new Error('LOGWEAVER 프로젝트 파일이 아닙니다.');
     const p = Object.assign(freshProject(), raw);
     p.images = raw.images.map(src => validImage(src) ? src : '');
+    p.hideEmpty = raw.hideEmpty !== false;
+    p.crops = {}; p.cropSettings = {};
+    if (raw.crops && typeof raw.crops === 'object') for (const [key,src] of Object.entries(raw.crops)) {
+      if (/^(0|[1-9][0-9]*)$/.test(key) && validImage(p.images[Number(key)]) && validImage(src)) {
+        p.crops[key] = src;
+        const v = raw.cropSettings?.[key];
+        if(v) p.cropSettings[key] = {x:clamp(Number(v.x)||0,0,100),y:clamp(Number(v.y)||0,0,100),z:clamp(Number(v.z)||1,1,8)};
+      }
+    }
     p.standings = {};
     if (raw.standings && typeof raw.standings === 'object' && !Array.isArray(raw.standings)) {
       for (const [key, src] of Object.entries(raw.standings)) {
@@ -927,7 +943,9 @@
         ? background.slice(start, end).replaceAll('"', '').replaceAll("'", '')
         : '';
       if (!original.startsWith('data:image/')) return;
-      standing = assets[button.dataset.avatarId] || '';
+      const asset = assets[button.dataset.avatarId] || {};
+      original = asset.original || original;
+      standing = asset.standing || '';
       useStanding = !!standing;
       opener = button;
       character = (button.closest('.log-row')?.querySelector('.log-name')?.textContent || '캐릭터').trim();
@@ -953,14 +971,14 @@
     if (!rows.length) return toast('내보낼 공개 대사가 없습니다. 채팅 범위를 확인해 주세요.');
     const icons = new Set(rows.filter(m => imageFor(m)).map(m => m.icon));
     const iconStyles = [...icons].map(id =>
-      '.book-root .icon-' + id + '{background-image:url("' + project.images[id] + '")}'
+      '.book-root .icon-' + id + '{background-image:url("' + thumbnailFor(id) + '")}'
     ).join('\n');
     const bookCss = byId('book-style').textContent.replace(/<\/style/gi,'');
     const viewerCss = byId('avatar-viewer-style').textContent.replace(/<\/style/gi,'');
     const standingsToShare = {};
     icons.forEach(id => {
       const standing = standingFor(id);
-      if (standing) standingsToShare[id] = standing;
+      if (standing || project.crops[id]) standingsToShare[id] = {standing, original:project.images[id]};
     });
     const avatarViewer = byId('avatarViewer').cloneNode(true);
     avatarViewer.hidden = true;
@@ -971,15 +989,16 @@
     const sharedCss = '*{box-sizing:border-box}body{margin:0;background:#201e24;font-family:system-ui,sans-serif}' +
       '.share-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 20px;background:#26212b;color:#f0dfeb;font-size:12px;position:sticky;top:0;z-index:3}' +
       '.share-toolbar button{background:#ac7898;border:0;border-radius:7px;padding:8px 13px;color:#261b27;cursor:pointer}' +
+      '.share-search{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.share-search input,.share-search select{max-width:180px;padding:7px;background:#35313e;border:1px solid #676172;color:#fff}.share-entry[hidden]{display:none!important}.share-entry.active-hit{outline:2px solid #bd94d9;scroll-margin-top:115px}.share-entry mark{background:#ffe091;color:#231b13}@media print{.share-entry[hidden]{display:block!important}.share-entry.active-hit{outline:none}.share-entry mark{background:transparent;color:inherit}}' +
       '.share-container{max-width:900px;margin:28px auto;box-shadow:0 18px 75px #0005}' +
       '@media(max-width:950px){.share-container{margin:0 auto}}@media print{body{background:#fff}.share-toolbar{display:none}.share-container{margin:0;box-shadow:none;max-width:none}}';
-    const content = rows.map(m => (project.chapters[m.id] ? chapterHtml(project.chapters[m.id]) : '') + messageHtml(m,false,true)).join('');
+    const content = rows.map(m => (project.chapters[m.id] ? chapterHtml(project.chapters[m.id]) : '') + '<section class="share-entry" data-channel="' + esc(m.channel) + '">' + messageHtml(m,false,true) + '</section>').join('');
     const html = '<!doctype html><html lang="ko"><head><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>' + esc(project.title || 'LOGWEAVER') + '</title><style>' + bookCss + '\n' +
       viewerCss + '\n' + sharedCss + '\n' + iconStyles + '</style></head><body>' +
       '<div class="share-toolbar"><span>✦ ' + esc(project.title) +
-      ' · LOGWEAVER</span><button onclick="window.print()">인쇄 / PDF 저장</button></div>' +
+      ' · LOGWEAVER</span><div class="share-search"><input id="shareSearch" type="search" placeholder="대사·캐릭터 검색" aria-label="로그 검색"><select id="shareChannel" aria-label="채팅 필터"><option value="">전체 채팅</option>' + [...new Set(rows.map(m=>m.channel))].map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('') + '</select><button id="sharePrev" aria-label="이전 결과">↑</button><button id="shareNext" aria-label="다음 결과">↓</button><span id="shareCount" aria-live="polite"></span><label><input id="shareOnly" type="checkbox"> 결과만</label></div><button onclick="window.print()">인쇄 / PDF 저장</button></div>' +
       '<main class="share-container"><div class="book-root" data-layout="' + esc(project.layout) +
       '" style="' + esc(cssVars()) + '">' + coverHtml(false) +
       (project.preface ? '<div class="book-preface">' + esc(project.preface) + '</div>' : '') +
@@ -988,7 +1007,7 @@
       '<div class="book-end">✦ FIN ✦</div></div></main>' +
       avatarViewer.outerHTML +
       '<script id="avatarAssets" type="application/json">' + JSON.stringify(standingsToShare) + '</script>' +
-      '<script>' + exportAvatarViewerScript() + '</script></body></html>';
+      '<script>' + exportAvatarViewerScript() + '</script><script>(' + logShareSearch.toString() + ')();</script></body></html>';
     downloadText(html, (project.title || 'LOGWEAVER') + '_logbook.html', 'text/html;charset=utf-8');
     toast(number(rows.length) + '개 공개 대사만 포함해 HTML을 저장했습니다.');
   }
@@ -1049,7 +1068,37 @@
     }
   }
 
+  function deleteEmptyMessages(){
+    const ids=new Set(project.messages.filter(emptyMessage).map(m=>m.id));
+    if(!ids.size)return toast('삭제할 빈 대사가 없습니다.');
+    if(!confirm(ids.size+'개 빈 대사를 영구 삭제할까요? JSON 백업을 권장합니다.'))return;
+    const chapters={};project.messages=project.messages.filter(m=>!ids.has(m.id)).map((m,i)=>{if(project.chapters[m.id])chapters[i]=project.chapters[m.id];return {...m,id:i};});
+    project.chapters=chapters;clearInspector();renderChannels();renderBook();renderHidden();markChanged();toast(ids.size+'개 삭제했습니다.');
+  }
+  function exportDocsHtml(){
+    const rows=includedMessageList();
+    if(!rows.length)return toast('내보낼 공개 대사가 없습니다.');
+    const html=logDocsHtml(project,rows,{esc,channelStyle,thumbnailFor,safeColor,validImage});
+    downloadText(html,(project.title||'LOGWEAVER')+'_docs.html','text/html;charset=utf-8');
+  }
+  async function exportDocx(){
+    const rows=includedMessageList();if(!rows.length)return toast('내보낼 공개 대사가 없습니다.');
+    const btn=byId('docxExportBtn');btn.disabled=true;
+    const snapshot=project, title=snapshot.title||'LOGWEAVER';
+    // Freeze the public rows, images, and design while preparing the document.
+    const p=JSON.parse(JSON.stringify(snapshot)), frozenRows=rows.map(m=>({...m}));
+    try{
+      const {blob,failed}=await logDocsDocx(p,frozenRows,{esc,safeColor,validImage,thumbnailFor:id=>p.crops[id]||p.images[id]},window.JSZip);
+      const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=title+'_logbook.docx';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+      toast(failed?'DOCX 저장 · 이미지 '+failed+'개 변환 실패':'DOCX를 저장했습니다.');
+    }catch(e){toast('DOCX 내보내기 실패: '+e.message);}finally{btn.disabled=false;}
+  }
   function wireEvents() {
+    studio=installStudio({project:()=>project,panel:()=>currentPanel,channel:()=>previewChannel,esc,validImage,standingFor,thumbnailFor,emptyMessage,toast,openAvatarViewer,
+      deleteEmpty:deleteEmptyMessages,docsExport:exportDocsHtml,docxExport:exportDocx,
+      changed:()=>{renderBook();renderHidden();markChanged();},
+      setChannel:c=>{previewChannel=c;byId('previewChannel').value=c;previewLimit=MAX_PREVIEW;renderBook();}
+    });
     wireAvatarViewer();
     document.querySelectorAll('[data-panel]').forEach(btn =>
       btn.addEventListener('click', () => switchPanel(btn.dataset.panel))
@@ -1131,7 +1180,7 @@
     });
     byId('saveMessageBtn').addEventListener('click', () => {
       const m=project.messages.find(x=>x.id===selectedMessageId); if(!m)return;
-      m.text=byId('editMessageText').value;renderBook();markChanged();toast('대사를 수정했습니다.');
+      m.text=byId('editMessageText').value;renderBook();renderHidden();markChanged();toast(autoHidden(m)?'빈 대사를 자동으로 숨겼습니다.':'대사를 수정했습니다.');
     });
     byId('hideMessageBtn').addEventListener('click', () => {
       const m=project.messages.find(x=>x.id===selectedMessageId); if(!m)return;
