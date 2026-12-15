@@ -301,11 +301,11 @@
         ' style="left:' + x + '%;top:' + y + '%;font-size:' + size + 'px;color:' + color +
         ';transform:translate(-50%,-50%)">' + esc(o.text) + '</div>';
     }).join('');
-    return '<div class="book-cover">' + img +
+    return '<div class="book-cover'+(img?' has-cover-image':'')+'">' + img + '<div class="cover-content">' +
       '<h1 class="cover-title">' + esc(project.title || '제목 없음') + '</h1>' +
       (project.subtitle ? '<p class="cover-subtitle">' + esc(project.subtitle) + '</p>' : '') +
       (project.author ? '<div class="cover-author">' + esc(project.author) + '</div>' : '') +
-      items + '</div>';
+      '</div>' + items + '</div>';
   }
 
   function imageFor(msg) {
