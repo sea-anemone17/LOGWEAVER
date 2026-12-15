@@ -1,7 +1,7 @@
 /* Studio extension: loaded before app.js; state and operations are supplied by the editor. */
 function installStudio(api){
   const $=id=>document.getElementById(id), esc=api.esc;
-  let owner=null, selected=new Set(), base=-1, ticket=0;
+  let owner=null, selected=new Set(), base=-1, ticket=0, cropBounds=null;
   const p=()=>api.project(), valid=api.validImage;
   const standing=id=>api.standingFor(id), source=id=>standing(id)||p().images[id];
   const thumb=id=>api.thumbnailFor(id);
@@ -30,7 +30,7 @@ function installStudio(api){
       const i=await load(source(base));if(t!==ticket)return;
       const c=$('cropSource'),ctx=c.getContext('2d'),pv=$('cropPreview'),pc=pv.getContext('2d'),r=rect(i,v);
       const scale=Math.min(c.width/i.naturalWidth,c.height/i.naturalHeight),w=i.naturalWidth*scale,h=i.naturalHeight*scale,x=(c.width-w)/2,y=(c.height-h)/2;
-      ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(i,x,y,w,h);
+      cropBounds={x,y,w,h};ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(i,x,y,w,h);
       const rx=x+r.x*scale,ry=y+r.y*scale,rs=r.s*scale;
       ctx.fillStyle='rgba(0,0,0,.65)';ctx.fillRect(x,y,w,ry-y);ctx.fillRect(x,ry+rs,w,y+h-ry-rs);ctx.fillRect(x,ry,rx-x,rs);ctx.fillRect(rx+rs,ry,x+w-rx-rs,rs);
       ctx.strokeStyle='#83d5ff';ctx.lineWidth=2;ctx.strokeRect(rx,ry,rs,rs);
@@ -83,7 +83,28 @@ function installStudio(api){
     if(!/^image\/(?:png|jpeg|webp|gif)$/.test(f.type)||f.size>12*1024*1024)return api.toast('지원 이미지 형식, 최대 12MB를 확인해 주세요.');
     const reader=new FileReader();reader.onload=()=>{if(p()!==target||!valid(reader.result))return;target.standings[id]=reader.result;delete target.crops[id];delete target.cropSettings[id];restoreSettings();api.changed();api.toast('스탠딩 등록 완료');};reader.onerror=()=>api.toast('이미지 읽기 실패');reader.readAsDataURL(f);
   });
+  const canvas=$('cropSource');
+  function moveCrop(e){
+    if(!cropBounds)return;
+    const b=canvas.getBoundingClientRect(),v=cropBounds;
+    const x=(e.clientX-b.left)*canvas.width/b.width,y=(e.clientY-b.top)*canvas.height/b.height;
+    $('cropX').value=Math.max(0,Math.min(100,(x-v.x)/v.w*100));
+    $('cropY').value=Math.max(0,Math.min(100,(y-v.y)/v.h*100));draw();
+  }
+  canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);moveCrop(e);});
+  canvas.addEventListener('pointermove',e=>{if(canvas.hasPointerCapture(e.pointerId))moveCrop(e);});
   const layout=document.querySelector('.studio-layout');
+  for(const side of ['left','right']){
+    const handle=document.createElement('div'),dock=side==='left'?document.querySelector('.studio-sidebar'):$('inspector');
+    handle.className='dock-resize '+side;handle.tabIndex=0;handle.setAttribute('role','separator');handle.setAttribute('aria-label',side==='left'?'왼쪽 패널 너비':'오른쪽 패널 너비');handle.setAttribute('aria-orientation','vertical');
+    handle.setAttribute('aria-valuemin','210');handle.setAttribute('aria-valuemax','480');handle.setAttribute('aria-valuenow',side==='left'?'296':'260');
+    layout.append(handle);
+    const setWidth=n=>{const other=side==='left'?$('inspector'):document.querySelector('.studio-sidebar');const max=Math.max(210,Math.min(480,layout.clientWidth-other.getBoundingClientRect().width-320));n=Math.round(Math.max(210,Math.min(max,n)));layout.style.setProperty('--'+side,n+'px');handle.setAttribute('aria-valuenow',String(n));};
+    let start=0,width=0;
+    handle.addEventListener('pointerdown',e=>{start=e.clientX;width=dock.getBoundingClientRect().width;handle.setPointerCapture(e.pointerId);});
+    handle.addEventListener('pointermove',e=>{if(handle.hasPointerCapture(e.pointerId))setWidth(width+(e.clientX-start)*(side==='left'?1:-1));});
+    handle.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();setWidth(dock.getBoundingClientRect().width+(e.key==='ArrowRight'?16:-16)*(side==='left'?1:-1));}});
+  }
   $('collapseLeft').addEventListener('click',()=>{layout.classList.add('left-closed');$('expandLeft').hidden=false;});
   $('expandLeft').addEventListener('click',()=>{layout.classList.remove('left-closed');$('expandLeft').hidden=true;});
   $('collapseRight').addEventListener('click',()=>{layout.classList.add('right-closed');$('inspector').classList.remove('is-open');});
