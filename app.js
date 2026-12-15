@@ -302,10 +302,8 @@
         ';transform:translate(-50%,-50%)">' + esc(o.text) + '</div>';
     }).join('');
     return '<div class="book-cover">' + img +
-      '<span class="cover-kicker">TRPG SESSION ARCHIVE</span>' +
       '<h1 class="cover-title">' + esc(project.title || '제목 없음') + '</h1>' +
       (project.subtitle ? '<p class="cover-subtitle">' + esc(project.subtitle) + '</p>' : '') +
-      '<div class="cover-flourish">✦ ─ ✧ ─ ✦</div>' +
       (project.author ? '<div class="cover-author">' + esc(project.author) + '</div>' : '') +
       items + '</div>';
   }
@@ -1091,10 +1089,10 @@
     const content = rows.map(m => '<section class="share-entry" data-channel="' + esc(m.channel) + '">' + (project.chapters[m.id] ? chapterHtml(project.chapters[m.id]) : '') + messageHtml(m,false,true) + '</section>').join('');
     const html = '<!doctype html><html lang="ko"><head><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-      '<title>' + esc(project.title || 'LOGWEAVER') + '</title><style>' + bookCss + '\n' +
+      '<title>' + esc(project.title || '제목 없음') + '</title><style>' + bookCss + '\n' +
       viewerCss + '\n' + sharedCss + '\n' + iconStyles + '</style></head><body>' +
-      '<div class="share-toolbar"><span>✦ ' + esc(project.title) +
-      ' · LOGWEAVER</span><div class="share-search"><input id="shareSearch" type="search" placeholder="대사·캐릭터 검색" aria-label="로그 검색"><select id="shareChannel" aria-label="채팅 필터"><option value="">전체 채팅</option>' + [...new Set(rows.map(m=>m.channel))].map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('') + '</select><button id="sharePrev" aria-label="이전 결과">↑</button><button id="shareNext" aria-label="다음 결과">↓</button><span id="shareCount" aria-live="polite"></span><label><input id="shareOnly" type="checkbox"> 결과만</label></div><button onclick="window.print()">인쇄 / PDF 저장</button></div>' +
+      '<div class="share-toolbar"><span>' + esc(project.title) +
+      '</span><div class="share-search"><input id="shareSearch" type="search" placeholder="대사·캐릭터 검색" aria-label="로그 검색"><select id="shareChannel" aria-label="채팅 필터"><option value="">전체 채팅</option>' + [...new Set(rows.map(m=>m.channel))].map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('') + '</select><button id="sharePrev" aria-label="이전 결과">↑</button><button id="shareNext" aria-label="다음 결과">↓</button><span id="shareCount" aria-live="polite"></span><label><input id="shareOnly" type="checkbox"> 결과만</label></div><button onclick="window.print()">인쇄 / PDF 저장</button></div>' +
       '<main class="share-container"><div class="book-root" data-layout="' + esc(project.layout) +
       '" style="' + esc(cssVars()) + '">' + coverHtml(false) +
       (project.preface ? '<div class="book-preface">' + esc(project.preface) + '</div>' : '') +
