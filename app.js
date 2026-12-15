@@ -1081,9 +1081,21 @@
     const html=logDocsHtml(project,rows,{esc,channelStyle,thumbnailFor,safeColor,validImage});
     downloadText(html,(project.title||'LOGWEAVER')+'_docs.html','text/html;charset=utf-8');
   }
+  async function exportDocx(){
+    const rows=includedMessageList();if(!rows.length)return toast('내보낼 공개 대사가 없습니다.');
+    const btn=byId('docxExportBtn');btn.disabled=true;
+    const snapshot=project, title=snapshot.title||'LOGWEAVER';
+    // Freeze the public rows, images, and design while preparing the document.
+    const p=JSON.parse(JSON.stringify(snapshot)), frozenRows=rows.map(m=>({...m}));
+    try{
+      const {blob,failed}=await logDocsDocx(p,frozenRows,{esc,safeColor,validImage,thumbnailFor:id=>p.crops[id]||p.images[id]},window.JSZip);
+      const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=title+'_logbook.docx';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+      toast(failed?'DOCX 저장 · 이미지 '+failed+'개 변환 실패':'DOCX를 저장했습니다.');
+    }catch(e){toast('DOCX 내보내기 실패: '+e.message);}finally{btn.disabled=false;}
+  }
   function wireEvents() {
     studio=installStudio({project:()=>project,panel:()=>currentPanel,channel:()=>previewChannel,esc,validImage,standingFor,thumbnailFor,emptyMessage,toast,openAvatarViewer,
-      deleteEmpty:deleteEmptyMessages,docsExport:exportDocsHtml,
+      deleteEmpty:deleteEmptyMessages,docsExport:exportDocsHtml,docxExport:exportDocx,
       changed:()=>{renderBook();renderHidden();markChanged();},
       setChannel:c=>{previewChannel=c;byId('previewChannel').value=c;previewLimit=MAX_PREVIEW;renderBook();}
     });
