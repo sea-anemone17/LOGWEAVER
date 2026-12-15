@@ -137,12 +137,14 @@ function logShareSearch(){
 }
 function logDocsHtml(p,rows,api){
   const esc=api.esc,br=s=>esc(s).replace(/\r\n|\r|\n/g,'<br>');
-  const ink=p.ink,paper=p.paper,accent=p.accent;
+  const ink='#333333',paper='#ffffff';
+  const readable=c=>{const hex=api.safeColor(c,'#555555');const v=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));return '#'+v.map(x=>Math.round(x*.62).toString(16).padStart(2,'0')).join('');};
+  const accent=readable(p.accent);
   const ts='font-family:Arial,Malgun Gothic,sans-serif;font-size:11pt;line-height:1.6;color:'+ink+';';
   const block=s=>s?'<p style="'+ts+'">'+br(s)+'</p>':'';
   const content=rows.map(m=>{
     const chapter=p.chapters[m.id]?'<h2 style="color:'+accent+';font-size:16pt">'+br(p.chapters[m.id])+'</h2>':'';
-    const st=api.channelStyle(m.channel),color=api.safeColor(m.color,accent),src=api.thumbnailFor(m.icon),bg=st.mode==='normal'||st.mode==='muted'?api.safeColor(st.color,paper):paper;
+    const st=api.channelStyle(m.channel),color=readable(m.color),src=api.thumbnailFor(m.icon),channelColor=api.safeColor(st.color,paper),bg=st.mode==='normal'||st.mode==='muted'?'#'+[1,3,5].map(i=>Math.round(255*.8+parseInt(channelColor.slice(i,i+2),16)*.2).toString(16).padStart(2,'0')).join(''):paper;
     const meta=(p.showTime&&m.time?' · '+m.time:'')+(p.showChannel?' · '+m.channel:'');
     const avatar=api.validImage(src)&&p.layout!=='minimal'&&!m.system?'<td width="64" valign="top" style="padding:8px"><img src="'+src+'" width="'+p.avatar+'" height="'+p.avatar+'" alt=""></td>':'';
     return chapter+'<table width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:collapse;background-color:'+bg+';margin:0 0 8px"><tr>'+avatar+'<td valign="top" style="padding:8px;border-bottom:1px solid '+p.line+'"><p style="margin:0 0 4px;font-size:10pt;color:'+color+'"><strong>'+esc(m.speaker||'시스템')+'</strong><span style="color:'+ink+'">'+esc(meta)+'</span></p><p style="margin:0;'+ts+'">'+br(m.text)+'</p></td></tr></table>';
@@ -204,6 +206,6 @@ async function logDocsDocx(p,rows,api,Zip){
   zip.file('[Content_Types].xml',xml+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
   zip.file('_rels/.rels',xml+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
   zip.file('word/_rels/document.xml.rels',xml+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels.join('')+'</Relationships>');
-  zip.file('word/document.xml',xml+'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'+content.join('')+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1200" w:right="1200" w:bottom="1200" w:left="1200"/></w:sectPr></w:body></w:document>');
+  zip.file('word/document.xml',xml+'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'+content.join('')+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1200" w:right="1200" w:bottom="1200" w:left="1200" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>');
   return {blob:await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE'}),failed};
 }
